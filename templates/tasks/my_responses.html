@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Мои отклики · HelpHub{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">Мои отклики</h1>
+{% if responses %}
+<div class="table-responsive">
+  <table class="table table-hover bg-white shadow-sm align-middle">
+    <thead><tr><th>Задача</th><th>НКО</th><th>Когда</th><th>Статус</th><th></th></tr></thead>
+    <tbody>
+    {% for r in responses %}
+      <tr>
+        <td><a href="{{ r.task.get_absolute_url }}">{{ r.task.title }}</a><div class="small text-muted">{{ r.task.city }}</div></td>
+        <td>{{ r.task.ngo.username }}</td>
+        <td>{{ r.task.starts_at|date:"d.m.Y H:i" }}</td>
+        <td>{% include "tasks/_response_badge.html" %}</td>
+        <td class="text-end">
+          {% if r.is_active %}
+            <form method="post" action="{% url 'response_cancel' r.pk %}" class="m-0">
+              {% csrf_token %}
+              <input type="hidden" name="next" value="{% url 'my_responses' %}">
+              <button class="btn btn-outline-danger btn-sm" type="submit">Отменить</button>
+            </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+  <p class="text-muted">Вы ещё ни на что не откликнулись. <a href="{% url 'task_list' %}">Посмотреть задачи</a></p>
+{% endif %}
+{% endblock %}

@@ -3,7 +3,10 @@
     <h3 class="h5 card-title mb-1"><a href="{{ task.get_absolute_url }}">{{ task.title }}</a></h3>
     <p class="text-muted small mb-2">
       {{ task.city }} · {{ task.starts_at|date:"d.m.Y H:i" }} · нужно волонтёров: {{ task.volunteers_needed }}
-      {% if show_status %}· <span class="badge {% if task.status == 'open' %}bg-success{% else %}bg-secondary{% endif %}">{{ task.get_status_display }}</span>{% endif %}
+      {% if show_status %}· <span class="badge {% if task.status == 'open' %}bg-success{% else %}bg-secondary{% endif %}">{{ task.get_status_display }}</span>
+        · подтверждено: {{ task.confirmed }}
+        {% if task.pending_count %}· <span class="badge bg-warning text-dark">новых откликов: {{ task.pending_count }}</span>{% endif %}
+      {% endif %}
     </p>
     <p class="card-text mb-0">{{ task.description|truncatewords:25 }}</p>
   </div>

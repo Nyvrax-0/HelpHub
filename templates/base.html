@@ -8,17 +8,19 @@
 </head>
 <body class="bg-light">
   <nav class="navbar navbar-expand navbar-dark bg-primary">
-    <div class="container">
+    <div class="container flex-wrap">
       <a class="navbar-brand fw-bold" href="{% url 'home' %}">HelpHub</a>
       <div class="navbar-nav">
         <a class="nav-link" href="{% url 'task_list' %}">Задачи</a>
         {% if user.is_authenticated and user.is_ngo %}
           <a class="nav-link" href="{% url 'my_tasks' %}">Мои задачи</a>
+        {% elif user.is_authenticated and user.is_volunteer %}
+          <a class="nav-link" href="{% url 'my_responses' %}">Мои отклики</a>
         {% endif %}
       </div>
       <div class="ms-auto d-flex align-items-center gap-2">
         {% if user.is_authenticated %}
-          <span class="text-white me-2">{{ user.username }} · {{ user.get_role_display }}</span>
+          <span class="text-white me-2 d-none d-md-inline">{{ user.username }} · {{ user.get_role_display }}</span>
           <form method="post" action="{% url 'logout' %}" class="m-0">
             {% csrf_token %}
             <button class="btn btn-outline-light btn-sm" type="submit">Выйти</button>

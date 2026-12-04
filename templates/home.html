@@ -10,7 +10,8 @@
       <a class="btn btn-primary me-2" href="{% url 'task_create' %}">Создать задачу</a>
       <a class="btn btn-outline-primary" href="{% url 'my_tasks' %}">Мои задачи</a>
     {% else %}
-      <a class="btn btn-primary" href="{% url 'task_list' %}">Смотреть задачи</a>
+      <a class="btn btn-primary me-2" href="{% url 'task_list' %}">Смотреть задачи</a>
+      <a class="btn btn-outline-primary" href="{% url 'my_responses' %}">Мои отклики</a>
     {% endif %}
   {% else %}
     <a class="btn btn-primary btn-lg me-2" href="{% url 'register' %}">Начать</a>

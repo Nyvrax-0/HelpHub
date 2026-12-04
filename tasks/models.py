@@ -36,3 +36,51 @@ class Task(models.Model):
 
     def get_absolute_url(self):
         return reverse("task_detail", args=[self.pk])
+
+    @property
+    def confirmed_count(self):
+        return self.responses.filter(status=TaskResponse.Status.CONFIRMED).count()
+
+    @property
+    def is_full(self):
+        """Набрали нужное число волонтёров."""
+        return self.confirmed_count >= self.volunteers_needed
+
+
+class TaskResponse(models.Model):
+    """Отклик волонтёра на задачу («Я помогу»)."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Ждёт ответа"
+        CONFIRMED = "confirmed", "Подтверждён"
+        REJECTED = "rejected", "Отклонён"
+        CANCELLED = "cancelled", "Отменён"
+
+    task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name="responses", verbose_name="Задача")
+    volunteer = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="task_responses",
+        verbose_name="Волонтёр",
+        limit_choices_to={"role": "volunteer"},
+    )
+    status = models.CharField("Статус", max_length=20, choices=Status.choices, default=Status.PENDING)
+    created_at = models.DateTimeField("Создан", auto_now_add=True)
+    updated_at = models.DateTimeField("Изменён", auto_now=True)
+
+    class Meta:
+        verbose_name = "Отклик"
+        verbose_name_plural = "Отклики"
+        ordering = ["created_at"]
+        constraints = [
+            # один волонтёр — один отклик на задачу (защита от двойного отклика на уровне базы)
+            models.UniqueConstraint(fields=["task", "volunteer"], name="unique_response_per_task"),
+        ]
+
+    def __str__(self):
+        return f"{self.volunteer} → {self.task}"
+
+    @property
+    def is_active(self):
+        """Отклик «в силе»: ждёт ответа или подтверждён."""
+        return self.status in (self.Status.PENDING, self.Status.CONFIRMED)

@@ -9,9 +9,65 @@
     <dt class="col-sm-4">Город</dt><dd class="col-sm-8">{{ task.city }}</dd>
     {% if task.address %}<dt class="col-sm-4">Адрес</dt><dd class="col-sm-8">{{ task.address }}</dd>{% endif %}
     <dt class="col-sm-4">Начало</dt><dd class="col-sm-8">{{ task.starts_at|date:"d.m.Y H:i" }}</dd>
-    <dt class="col-sm-4">Нужно волонтёров</dt><dd class="col-sm-8">{{ task.volunteers_needed }}</dd>
+    <dt class="col-sm-4">Нужно волонтёров</dt><dd class="col-sm-8">{{ task.volunteers_needed }} (подтверждено: {{ task.confirmed_count }})</dd>
   </dl>
   <p class="mb-0" style="white-space: pre-line">{{ task.description }}</p>
+
+  {# ---- блок для волонтёра: откликнуться / статус / отменить ---- #}
+  {% if user.is_authenticated and user.is_volunteer %}
+    <hr>
+    {% if my_response and my_response.status != 'cancelled' %}
+      <p class="mb-2">Ваш отклик: {% include "tasks/_response_badge.html" with r=my_response %}</p>
+      {% if my_response.is_active %}
+        <form method="post" action="{% url 'response_cancel' my_response.pk %}" class="m-0">
+          {% csrf_token %}
+          <button class="btn btn-outline-danger" type="submit">Отменить отклик</button>
+        </form>
+      {% endif %}
+    {% elif task.status != 'open' %}
+      <p class="text-muted mb-0">Задача закрыта.</p>
+    {% elif task.is_full %}
+      <p class="text-muted mb-0">Волонтёров уже набрали.</p>
+    {% else %}
+      <form method="post" action="{% url 'task_respond' task.pk %}" class="m-0">
+        {% csrf_token %}
+        <button class="btn btn-success btn-lg" type="submit">Откликнуться</button>
+      </form>
+    {% endif %}
+  {% elif not user.is_authenticated %}
+    <hr>
+    <p class="mb-0"><a href="{% url 'login' %}?next={{ request.path }}">Войдите как волонтёр</a>, чтобы откликнуться.</p>
+  {% endif %}
 </div></div>
+
+{# ---- блок для НКО-автора: список откликов ---- #}
+{% if user == task.ngo %}
+<div class="card shadow-sm mt-4"><div class="card-body p-4">
+  <h2 class="h5 mb-3">Отклики</h2>
+  {% for r in responses %}
+    <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom py-2 gap-2">
+      <div>
+        <strong>{{ r.volunteer.username }}</strong>
+        <span class="text-muted small">{{ r.volunteer.email }}{% if r.volunteer.phone %} · {{ r.volunteer.phone }}{% endif %}{% if r.volunteer.city %} · {{ r.volunteer.city }}{% endif %}</span>
+        <div>{% include "tasks/_response_badge.html" %}</div>
+      </div>
+      <div class="d-flex gap-2">
+        {% if r.status == 'pending' %}
+          <form method="post" action="{% url 'response_confirm' r.pk %}" class="m-0">
+            {% csrf_token %}<button class="btn btn-success btn-sm" type="submit">Подтвердить</button>
+          </form>
+        {% endif %}
+        {% if r.is_active %}
+          <form method="post" action="{% url 'response_reject' r.pk %}" class="m-0">
+            {% csrf_token %}<button class="btn btn-outline-danger btn-sm" type="submit">Отклонить</button>
+          </form>
+        {% endif %}
+      </div>
+    </div>
+  {% empty %}
+    <p class="text-muted mb-0">Пока никто не откликнулся.</p>
+  {% endfor %}
+</div></div>
+{% endif %}
 <a class="btn btn-link mt-3 ps-0" href="{% url 'task_list' %}">← Ко всем задачам</a>
 {% endblock %}

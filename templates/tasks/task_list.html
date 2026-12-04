@@ -12,15 +12,18 @@
   <div class="col-sm-6 col-md-4">
     <input class="form-control" type="text" name="city" value="{{ city }}" placeholder="Город">
   </div>
+  <div class="col-sm-6 col-md-3">
+    <input class="form-control" type="date" name="date" value="{{ date|date:'Y-m-d' }}">
+  </div>
   <div class="col-auto">
     <button class="btn btn-outline-primary" type="submit">Найти</button>
-    {% if city %}<a class="btn btn-link" href="{% url 'task_list' %}">Сбросить</a>{% endif %}
+    {% if city or date %}<a class="btn btn-link" href="{% url 'task_list' %}">Сбросить</a>{% endif %}
   </div>
 </form>
 
 {% for task in tasks %}
   {% include "tasks/_task_card.html" %}
 {% empty %}
-  <p class="text-muted">Пока нет открытых задач{% if city %} в городе «{{ city }}»{% endif %}.</p>
+  <p class="text-muted">Пока нет открытых задач{% if city %} в городе «{{ city }}»{% endif %}{% if date %} на {{ date|date:"d.m.Y" }}{% endif %}.</p>
 {% endfor %}
 {% endblock %}
