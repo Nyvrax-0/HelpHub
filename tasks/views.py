@@ -1,14 +1,14 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.db.models import Count, Q
+from django.db.models import Count, Q, Sum
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
-from .forms import TaskForm
-from .models import Task, TaskResponse
+from .forms import HoursForm, TaskForm
+from .models import Task, TaskResponse, VolunteerHours
 
 
 def task_list(request):
@@ -44,8 +44,10 @@ def task_detail(request, pk):
         elif user == task.ngo:
             # автор-НКО видит все отклики, кроме отменённых волонтёрами
             context["responses"] = (
-                task.responses.exclude(status=TaskResponse.Status.CANCELLED).select_related("volunteer")
+                task.responses.exclude(status=TaskResponse.Status.CANCELLED).select_related("volunteer", "hours")
             )
+            # часы можно отмечать, когда задача уже началась
+            context["can_mark_hours"] = task.starts_at <= timezone.now()
     return render(request, "tasks/task_detail.html", context)
 
 
@@ -166,3 +168,52 @@ def my_responses(request):
         return redirect("task_list")
     responses = request.user.task_responses.select_related("task", "task__ngo").order_by("task__starts_at")
     return render(request, "tasks/my_responses.html", {"responses": responses})
+
+
+# ---------- Часы (этап 5) ----------
+
+
+@login_required
+@require_POST
+def set_hours(request, pk):
+    """НКО отмечает часы подтверждённого волонтёра. pk — id отклика."""
+    response = get_object_or_404(
+        TaskResponse.objects.select_related("task", "volunteer"),
+        pk=pk,
+        task__ngo=request.user,  # только автор задачи
+    )
+    task = response.task
+
+    if response.status != TaskResponse.Status.CONFIRMED:
+        messages.error(request, "Часы можно отметить только подтверждённому волонтёру.")
+    elif task.starts_at > timezone.now():
+        messages.error(request, "Часы отмечают после начала задачи.")
+    else:
+        # если часы уже отмечали — редактируем ту же запись, иначе создаём новую
+        instance = VolunteerHours.objects.filter(response=response).first() or VolunteerHours(response=response)
+        form = HoursForm(request.POST, instance=instance)
+        if form.is_valid():
+            form.save()
+            messages.success(request, f"Часы волонтёра {response.volunteer} сохранены.")
+        else:
+            errors = "; ".join(e for errs in form.errors.values() for e in errs)
+            messages.error(request, errors)
+
+    return redirect(task)
+
+
+@login_required
+def my_hours(request):
+    """Страница волонтёра «Мои часы»: итого и список задач."""
+    if not request.user.is_volunteer:
+        return redirect("task_list")
+    records = (
+        VolunteerHours.objects.filter(
+            response__volunteer=request.user,
+            response__status=TaskResponse.Status.CONFIRMED,
+        )
+        .select_related("response__task", "response__task__ngo")
+        .order_by("-response__task__starts_at")
+    )
+    total = records.filter(attended=True).aggregate(total=Sum("hours"))["total"] or 0
+    return render(request, "tasks/my_hours.html", {"records": records, "total": total})

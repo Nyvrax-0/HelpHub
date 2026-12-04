@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Мои часы · HelpHub{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">Мои часы</h1>
+
+<div class="card shadow-sm mb-4"><div class="card-body">
+  <div class="text-muted">Всего отработано</div>
+  <div class="display-5 fw-bold">{{ total|floatformat:"-1" }} ч</div>
+</div></div>
+
+{% if records %}
+<div class="table-responsive">
+  <table class="table bg-white shadow-sm align-middle">
+    <thead><tr><th>Задача</th><th>НКО</th><th>Дата</th><th>Пришёл</th><th class="text-end">Часов</th></tr></thead>
+    <tbody>
+    {% for h in records %}
+      <tr>
+        <td><a href="{{ h.response.task.get_absolute_url }}">{{ h.response.task.title }}</a></td>
+        <td>{{ h.response.task.ngo.username }}</td>
+        <td>{{ h.response.task.starts_at|date:"d.m.Y" }}</td>
+        <td>{% if h.attended %}<span class="badge bg-success">да</span>{% else %}<span class="badge bg-secondary">нет</span>{% endif %}</td>
+        <td class="text-end">{{ h.hours|floatformat:"-1" }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+  <p class="text-muted">Пока нет отмеченных часов. Их ставит НКО после задачи, на которую вас подтвердили.</p>
+{% endif %}
+{% endblock %}

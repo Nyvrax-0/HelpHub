@@ -10,12 +10,13 @@
   <nav class="navbar navbar-expand navbar-dark bg-primary">
     <div class="container flex-wrap">
       <a class="navbar-brand fw-bold" href="{% url 'home' %}">HelpHub</a>
-      <div class="navbar-nav">
-        <a class="nav-link" href="{% url 'task_list' %}">Задачи</a>
+      <div class="navbar-nav flex-wrap">
+        <a class="nav-link text-nowrap" href="{% url 'task_list' %}">Задачи</a>
         {% if user.is_authenticated and user.is_ngo %}
-          <a class="nav-link" href="{% url 'my_tasks' %}">Мои задачи</a>
+          <a class="nav-link text-nowrap" href="{% url 'my_tasks' %}">Мои задачи</a>
         {% elif user.is_authenticated and user.is_volunteer %}
-          <a class="nav-link" href="{% url 'my_responses' %}">Мои отклики</a>
+          <a class="nav-link text-nowrap" href="{% url 'my_responses' %}">Мои отклики</a>
+          <a class="nav-link text-nowrap" href="{% url 'my_hours' %}">Мои часы</a>
         {% endif %}
       </div>
       <div class="ms-auto d-flex align-items-center gap-2">

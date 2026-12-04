@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Task, TaskResponse
+from .models import Task, TaskResponse, VolunteerHours
 
 
 @admin.register(Task)
@@ -15,3 +15,9 @@ class TaskResponseAdmin(admin.ModelAdmin):
     list_display = ("task", "volunteer", "status", "created_at")
     list_filter = ("status",)
     search_fields = ("task__title", "volunteer__username")
+
+
+@admin.register(VolunteerHours)
+class VolunteerHoursAdmin(admin.ModelAdmin):
+    list_display = ("response", "attended", "hours", "updated_at")
+    list_filter = ("attended",)

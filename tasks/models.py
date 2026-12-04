@@ -84,3 +84,21 @@ class TaskResponse(models.Model):
     def is_active(self):
         """Отклик «в силе»: ждёт ответа или подтверждён."""
         return self.status in (self.Status.PENDING, self.Status.CONFIRMED)
+
+
+class VolunteerHours(models.Model):
+    """Часы: после задачи НКО отмечает, пришёл ли волонтёр и сколько часов отработал."""
+
+    response = models.OneToOneField(
+        TaskResponse, on_delete=models.CASCADE, related_name="hours", verbose_name="Отклик"
+    )
+    attended = models.BooleanField("Пришёл", default=True)
+    hours = models.DecimalField("Часов", max_digits=4, decimal_places=1, default=0)  # например 2.5
+    updated_at = models.DateTimeField("Отмечено", auto_now=True)
+
+    class Meta:
+        verbose_name = "Часы волонтёра"
+        verbose_name_plural = "Часы волонтёров"
+
+    def __str__(self):
+        return f"{self.response.volunteer}: {self.hours} ч ({self.response.task})"

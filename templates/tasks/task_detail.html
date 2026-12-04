@@ -44,13 +44,34 @@
 {% if user == task.ngo %}
 <div class="card shadow-sm mt-4"><div class="card-body p-4">
   <h2 class="h5 mb-3">Отклики</h2>
+  {% if can_mark_hours %}<p class="text-muted small">Задача уже началась: отметьте, кто пришёл и сколько часов отработал.</p>{% endif %}
   {% for r in responses %}
     <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom py-2 gap-2">
       <div>
         <strong>{{ r.volunteer.username }}</strong>
         <span class="text-muted small">{{ r.volunteer.email }}{% if r.volunteer.phone %} · {{ r.volunteer.phone }}{% endif %}{% if r.volunteer.city %} · {{ r.volunteer.city }}{% endif %}</span>
-        <div>{% include "tasks/_response_badge.html" %}</div>
+        <div>{% include "tasks/_response_badge.html" %}
+          {% if r.hours %}
+            <span class="small ms-1">{% if r.hours.attended %}пришёл · {{ r.hours.hours|floatformat:"-1" }} ч{% else %}не пришёл{% endif %}</span>
+          {% endif %}
+        </div>
       </div>
+      {# после начала задачи НКО отмечает часы подтверждённым волонтёрам #}
+      {% if can_mark_hours and r.status == 'confirmed' %}
+        <form method="post" action="{% url 'response_hours' r.pk %}" class="d-flex align-items-center gap-2 m-0">
+          {% csrf_token %}
+          <div class="form-check m-0">
+            <input class="form-check-input" type="checkbox" name="attended" id="attended-{{ r.pk }}"
+                   {% if not r.hours or r.hours.attended %}checked{% endif %}>
+            <label class="form-check-label" for="attended-{{ r.pk }}">пришёл</label>
+          </div>
+          <input class="form-control form-control-sm" style="width: 5.5rem" type="number" name="hours"
+                 min="0" max="24" step="0.5" placeholder="часы" aria-label="Часов"
+                 value="{% if r.hours %}{{ r.hours.hours|stringformat:'s' }}{% endif %}">
+          <button class="btn btn-primary btn-sm" type="submit">{% if r.hours %}Изменить{% else %}Сохранить{% endif %}</button>
+        </form>
+      {% endif %}
+      {% if not can_mark_hours %}
       <div class="d-flex gap-2">
         {% if r.status == 'pending' %}
           <form method="post" action="{% url 'response_confirm' r.pk %}" class="m-0">
@@ -63,6 +84,7 @@
           </form>
         {% endif %}
       </div>
+      {% endif %}
     </div>
   {% empty %}
     <p class="text-muted mb-0">Пока никто не откликнулся.</p>

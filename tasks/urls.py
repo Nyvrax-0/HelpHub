@@ -13,4 +13,7 @@ urlpatterns = [
     path("responses/<int:pk>/cancel/", views.cancel_response, name="response_cancel"),
     path("responses/<int:pk>/confirm/", views.confirm_response, name="response_confirm"),
     path("responses/<int:pk>/reject/", views.reject_response, name="response_reject"),
+    # часы
+    path("responses/<int:pk>/hours/", views.set_hours, name="response_hours"),
+    path("hours/", views.my_hours, name="my_hours"),
 ]

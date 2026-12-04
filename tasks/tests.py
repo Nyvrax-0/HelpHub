@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from accounts.models import User
 
-from .models import Task, TaskResponse
+from .models import Task, TaskResponse, VolunteerHours
 
 
 class TaskTests(TestCase):
@@ -227,3 +227,85 @@ class ResponseTests(TestCase):
         self.respond(self.vol)
         self.client.force_login(self.ngo)
         self.assertContains(self.client.get(reverse("my_tasks")), "новых откликов: 1")
+
+
+class HoursTests(TestCase):
+    """Этап 5: часы волонтёров."""
+
+    def setUp(self):
+        self.ngo = User.objects.create_user("ngo", "ngo@example.com", "pass12345!", role=User.Role.NGO)
+        self.other_ngo = User.objects.create_user("ngo2", "ngo2@example.com", "pass12345!", role=User.Role.NGO)
+        self.vol = User.objects.create_user("vol", "vol@example.com", "pass12345!")
+        # задача уже прошла (вчера) — можно ставить часы
+        self.task = Task.objects.create(
+            ngo=self.ngo, title="Раздача еды", description="Помочь", city="Бишкек",
+            starts_at=timezone.now() - timedelta(days=1), volunteers_needed=3,
+        )
+        self.resp = TaskResponse.objects.create(task=self.task, volunteer=self.vol, status=TaskResponse.Status.CONFIRMED)
+
+    def set_hours(self, user=None, response=None, **data):
+        self.client.force_login(user or self.ngo)
+        return self.client.post(reverse("response_hours", args=[(response or self.resp).pk]), data)
+
+    def test_ngo_sets_hours(self):
+        response = self.set_hours(attended="on", hours="3.5")
+        self.assertRedirects(response, self.task.get_absolute_url())
+        h = VolunteerHours.objects.get()
+        self.assertTrue(h.attended)
+        self.assertEqual(str(h.hours), "3.5")
+
+    def test_edit_hours_does_not_duplicate(self):
+        self.set_hours(attended="on", hours="2")
+        self.set_hours(attended="on", hours="4")
+        self.assertEqual(VolunteerHours.objects.count(), 1)
+        self.assertEqual(VolunteerHours.objects.get().hours, 4)
+
+    def test_not_attended_means_zero_hours(self):
+        self.set_hours(hours="5")  # галочки «пришёл» нет
+        h = VolunteerHours.objects.get()
+        self.assertFalse(h.attended)
+        self.assertEqual(h.hours, 0)
+
+    def test_attended_without_hours_rejected(self):
+        self.set_hours(attended="on", hours="0")
+        self.set_hours(attended="on", hours="30")
+        self.assertFalse(VolunteerHours.objects.exists())
+
+    def test_cannot_set_hours_before_task_starts(self):
+        self.task.starts_at = timezone.now() + timedelta(days=1)
+        self.task.save()
+        self.set_hours(attended="on", hours="2")
+        self.assertFalse(VolunteerHours.objects.exists())
+
+    def test_only_confirmed_volunteer_gets_hours(self):
+        self.resp.status = TaskResponse.Status.PENDING
+        self.resp.save()
+        self.set_hours(attended="on", hours="2")
+        self.assertFalse(VolunteerHours.objects.exists())
+
+    def test_other_ngo_and_volunteer_cannot_set_hours(self):
+        self.assertEqual(self.set_hours(user=self.other_ngo, attended="on", hours="2").status_code, 404)
+        self.assertEqual(self.set_hours(user=self.vol, attended="on", hours="2").status_code, 404)
+        self.assertFalse(VolunteerHours.objects.exists())
+
+    def test_detail_shows_hours_form_after_start(self):
+        self.client.force_login(self.ngo)
+        self.assertContains(self.client.get(self.task.get_absolute_url()), reverse("response_hours", args=[self.resp.pk]))
+
+    def test_my_hours_total(self):
+        self.set_hours(attended="on", hours="3.5")
+        task2 = Task.objects.create(
+            ngo=self.ngo, title="Субботник", description="Уборка", city="Бишкек",
+            starts_at=timezone.now() - timedelta(days=2),
+        )
+        resp2 = TaskResponse.objects.create(task=task2, volunteer=self.vol, status=TaskResponse.Status.CONFIRMED)
+        self.set_hours(response=resp2, attended="on", hours="2")
+        self.client.force_login(self.vol)
+        response = self.client.get(reverse("my_hours"))
+        self.assertEqual(response.context["total"], 5.5)
+        self.assertContains(response, "5,5 ч")  # в русской локали дробь через запятую
+        self.assertContains(response, "Субботник")
+
+    def test_my_hours_only_for_volunteer(self):
+        self.client.force_login(self.ngo)
+        self.assertRedirects(self.client.get(reverse("my_hours")), reverse("task_list"))
