@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Задачи · HelpHub{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h3 mb-0">Задачи</h1>
+  {% if user.is_authenticated and user.is_ngo %}
+    <a class="btn btn-primary" href="{% url 'task_create' %}">Создать задачу</a>
+  {% endif %}
+</div>
+
+<form method="get" class="row g-2 mb-4">
+  <div class="col-sm-6 col-md-4">
+    <input class="form-control" type="text" name="city" value="{{ city }}" placeholder="Город">
+  </div>
+  <div class="col-auto">
+    <button class="btn btn-outline-primary" type="submit">Найти</button>
+    {% if city %}<a class="btn btn-link" href="{% url 'task_list' %}">Сбросить</a>{% endif %}
+  </div>
+</form>
+
+{% for task in tasks %}
+  {% include "tasks/_task_card.html" %}
+{% empty %}
+  <p class="text-muted">Пока нет открытых задач{% if city %} в городе «{{ city }}»{% endif %}.</p>
+{% endfor %}
+{% endblock %}

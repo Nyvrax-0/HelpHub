@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Новая задача · HelpHub{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-md-8">
+    <div class="card shadow-sm"><div class="card-body p-4">
+      <h2 class="h4 mb-3">Новая задача</h2>
+      <form method="post">
+        {% csrf_token %}
+        {{ form.as_div }}
+        <button class="btn btn-primary mt-3" type="submit">Опубликовать</button>
+      </form>
+    </div></div>
+  </div>
+</div>
+{% endblock %}

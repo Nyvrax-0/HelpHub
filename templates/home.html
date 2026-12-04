@@ -7,13 +7,15 @@
   {% if user.is_authenticated %}
     <p>Вы вошли как <strong>{{ user.get_role_display }}</strong>.</p>
     {% if user.is_ngo %}
-      <p class="text-muted">Скоро здесь появится кнопка «Создать задачу».</p>
+      <a class="btn btn-primary me-2" href="{% url 'task_create' %}">Создать задачу</a>
+      <a class="btn btn-outline-primary" href="{% url 'my_tasks' %}">Мои задачи</a>
     {% else %}
-      <p class="text-muted">Скоро здесь появится список задач, на которые можно откликнуться.</p>
+      <a class="btn btn-primary" href="{% url 'task_list' %}">Смотреть задачи</a>
     {% endif %}
   {% else %}
     <a class="btn btn-primary btn-lg me-2" href="{% url 'register' %}">Начать</a>
-    <a class="btn btn-outline-primary btn-lg" href="{% url 'login' %}">Войти</a>
+    <a class="btn btn-outline-primary btn-lg me-2" href="{% url 'login' %}">Войти</a>
+    <a class="btn btn-link btn-lg" href="{% url 'task_list' %}">Посмотреть задачи</a>
   {% endif %}
 </div>
 {% endblock %}

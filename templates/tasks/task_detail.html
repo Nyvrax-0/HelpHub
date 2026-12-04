@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}{{ task.title }} · HelpHub{% endblock %}
+{% block content %}
+<div class="card shadow-sm"><div class="card-body p-4">
+  <span class="badge {% if task.status == 'open' %}bg-success{% else %}bg-secondary{% endif %} mb-2">{{ task.get_status_display }}</span>
+  <h1 class="h3">{{ task.title }}</h1>
+  <dl class="row mb-3">
+    <dt class="col-sm-4">НКО</dt><dd class="col-sm-8">{{ task.ngo.username }}</dd>
+    <dt class="col-sm-4">Город</dt><dd class="col-sm-8">{{ task.city }}</dd>
+    {% if task.address %}<dt class="col-sm-4">Адрес</dt><dd class="col-sm-8">{{ task.address }}</dd>{% endif %}
+    <dt class="col-sm-4">Начало</dt><dd class="col-sm-8">{{ task.starts_at|date:"d.m.Y H:i" }}</dd>
+    <dt class="col-sm-4">Нужно волонтёров</dt><dd class="col-sm-8">{{ task.volunteers_needed }}</dd>
+  </dl>
+  <p class="mb-0" style="white-space: pre-line">{{ task.description }}</p>
+</div></div>
+<a class="btn btn-link mt-3 ps-0" href="{% url 'task_list' %}">← Ко всем задачам</a>
+{% endblock %}
