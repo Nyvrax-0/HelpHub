@@ -162,9 +162,18 @@ class ResponseViewSet(viewsets.ReadOnlyModelViewSet):
         qs = TaskResponse.objects.select_related("task__ngo", "volunteer", "hours").order_by("-created_at")
         if getattr(self, "swagger_fake_view", False):  # Swagger строит схему без пользователя
             return qs.none()
-        if user.is_ngo:
-            return qs.filter(task__ngo=user)
-        return qs.filter(volunteer=user)
+        qs = qs.filter(task__ngo=user) if user.is_ngo else qs.filter(volunteer=user)
+        task_id = self.request.query_params.get("task")
+        if task_id and task_id.isdigit():
+            qs = qs.filter(task_id=task_id)  # ?task=5 — отклики только на эту задачу
+        return qs
+
+    @extend_schema(
+        summary="Мои отклики (волонтёр) / отклики на мои задачи (НКО)",
+        parameters=[OpenApiParameter("task", OpenApiTypes.INT, description="Только отклики на эту задачу")],
+    )
+    def list(self, request, *args, **kwargs):
+        return super().list(request, *args, **kwargs)
 
     def get_owned(self, by):
         """Достаёт отклик и проверяет, что действие делает нужный человек."""

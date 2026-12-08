@@ -159,6 +159,13 @@ class ResponseAPITests(BaseAPITest):
         self.assertEqual([x["volunteer"]["username"] for x in r.data["results"]], ["vol"])
         self.assertEqual(self.client.post(f"/api/responses/{other}/cancel/").status_code, 404)
 
+    def test_filter_responses_by_task(self):
+        other_task = self.make_task(title="Другая")
+        self.respond(self.vol)
+        self.respond(self.vol, other_task)
+        r = self.client.get("/api/responses/", {"task": other_task.pk})
+        self.assertEqual([x["task"]["title"] for x in r.data["results"]], ["Другая"])
+
     def test_ngo_confirms_rejects_and_limit(self):
         r1 = self.respond(self.vol).data["id"]
         r2 = self.respond(self.vol2).data["id"]
