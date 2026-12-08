@@ -3,6 +3,7 @@
 databases:
   - name: helphub-db
     plan: free
+    region: frankfurt # должен совпадать с регионом сайта, иначе сайт не видит базу
     databaseName: helphub
     user: helphub
 
