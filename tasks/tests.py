@@ -1,11 +1,16 @@
 from datetime import timedelta
+from io import StringIO
+from unittest import mock
 
+from django.core import mail
+from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import User
 
+from . import services
 from .models import Task, TaskResponse, VolunteerHours
 
 
@@ -309,3 +314,94 @@ class HoursTests(TestCase):
     def test_my_hours_only_for_volunteer(self):
         self.client.force_login(self.ngo)
         self.assertRedirects(self.client.get(reverse("my_hours")), reverse("task_list"))
+
+
+class ReminderTests(TestCase):
+    """Этап 6: письма-напоминания за 24 часа до задачи."""
+
+    def setUp(self):
+        self.ngo = User.objects.create_user("ngo", "ngo@example.com", "pass12345!", role=User.Role.NGO, phone="+996 555")
+        self.vol = User.objects.create_user("vol", "vol@example.com", "pass12345!")
+        self.vol2 = User.objects.create_user("vol2", "vol2@example.com", "pass12345!")
+
+    def make(self, hours_from_now, volunteer=None, status=TaskResponse.Status.CONFIRMED, **task_kwargs):
+        task = Task.objects.create(
+            ngo=self.ngo, title=task_kwargs.pop("title", "Раздача еды"), description="Помочь", city="Бишкек",
+            address="ул. Токтогула, 1", starts_at=timezone.now() + timedelta(hours=hours_from_now),
+            volunteers_needed=5, **task_kwargs,
+        )
+        return TaskResponse.objects.create(task=task, volunteer=volunteer or self.vol, status=status)
+
+    def run_command(self, *args):
+        out = StringIO()
+        call_command("send_reminders", *args, stdout=out)
+        return out.getvalue()
+
+    def test_sends_to_confirmed_within_24h(self):
+        resp = self.make(hours_from_now=20)
+        output = self.run_command()
+        self.assertIn("Отправлено напоминаний: 1", output)
+        self.assertEqual(len(mail.outbox), 1)
+        letter = mail.outbox[0]
+        self.assertEqual(letter.to, ["vol@example.com"])
+        self.assertIn("Раздача еды", letter.subject)
+        self.assertIn("ул. Токтогула, 1", letter.body)
+        self.assertIn("+996 555", letter.body)
+        resp.refresh_from_db()
+        self.assertIsNotNone(resp.reminder_sent_at)
+
+    def test_not_sent_twice(self):
+        self.make(hours_from_now=20)
+        self.run_command()
+        self.run_command()
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_skips_wrong_cases(self):
+        self.make(hours_from_now=30, title="Через 30 часов")  # ещё рано
+        self.make(hours_from_now=-1, title="Уже началась")  # поздно
+        self.make(hours_from_now=10, status=TaskResponse.Status.PENDING, title="Не подтверждён")
+        self.make(hours_from_now=10, status=TaskResponse.Status.CANCELLED, title="Отменил")
+        closed = self.make(hours_from_now=10, volunteer=self.vol2, title="Закрытая")
+        closed.task.status = Task.Status.CLOSED
+        closed.task.save()
+        self.run_command()
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_dry_run_sends_nothing(self):
+        self.make(hours_from_now=5)
+        output = self.run_command("--dry-run")
+        self.assertIn("vol@example.com", output)
+        self.assertIn("Будет отправлено писем: 1", output)
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_one_failure_does_not_stop_others(self):
+        self.make(hours_from_now=5)
+        self.make(hours_from_now=6, volunteer=self.vol2, title="Вторая")
+        real_send = services.send_reminder
+        calls = []
+
+        def flaky(response):
+            calls.append(response.pk)
+            if len(calls) == 1:
+                raise OSError("SMTP недоступен")
+            real_send(response)
+
+        with mock.patch.object(services, "send_reminder", side_effect=flaky), self.assertLogs("tasks.services", "ERROR"):
+            sent, failed = services.send_due_reminders()
+        self.assertEqual((sent, failed), (1, 1))
+        # не отправленное письмо уйдёт при следующем запуске
+        self.assertEqual(services.responses_to_remind().count(), 1)
+
+    def test_reschedule_resets_reminder(self):
+        resp = self.make(hours_from_now=5)
+        self.run_command()
+        self.client.force_login(self.ngo)
+        new_time = (timezone.now() + timedelta(hours=10)).isoformat()
+        r = self.client.patch(
+            f"/api/tasks/{resp.task.pk}/", {"starts_at": new_time}, content_type="application/json"
+        )
+        self.assertEqual(r.status_code, 200)
+        resp.refresh_from_db()
+        self.assertIsNone(resp.reminder_sent_at)
+        self.run_command()
+        self.assertEqual(len(mail.outbox), 2)

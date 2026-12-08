@@ -103,6 +103,12 @@ class TaskViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(ngo=self.request.user)  # автор — текущая НКО
 
+    def perform_update(self, serializer):
+        old_starts_at = serializer.instance.starts_at
+        task = serializer.save()
+        if task.starts_at != old_starts_at:
+            services.reset_reminders(task)  # задачу перенесли — напомним заново
+
     @extend_schema(
         summary="Список открытых задач",
         parameters=[

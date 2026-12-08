@@ -1,0 +1,13 @@
+{% load tz %}Здравствуйте, {{ volunteer.username }}!
+
+Напоминаем: скоро задача, на которую вас подтвердили.
+
+Задача: {{ task.title }}
+Когда: {{ task.starts_at|localtime|date:"d.m.Y H:i" }}
+Где: {{ task.city }}{% if task.address %}, {{ task.address }}{% endif %}
+НКО: {{ task.ngo.username }}{% if task.ngo.phone %}, тел. {{ task.ngo.phone }}{% endif %}{% if task.ngo.email %}, {{ task.ngo.email }}{% endif %}
+
+Если не сможете прийти, пожалуйста, отмените отклик, чтобы НКО успела найти замену.
+
+Спасибо, что помогаете!
+Команда HelpHub

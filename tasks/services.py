@@ -6,15 +6,23 @@
 Если действие нельзя выполнить, функция выбрасывает ServiceError с понятным текстом.
 """
 
+import logging
+from datetime import timedelta
 from decimal import Decimal
 
+from django.conf import settings
+from django.core.mail import send_mail
 from django.db import transaction
 from django.db.models import Sum
+from django.template.loader import render_to_string
 from django.utils import timezone
 
 from .models import Task, TaskResponse, VolunteerHours
 
 MAX_HOURS = Decimal("24")
+REMIND_BEFORE = timedelta(hours=24)  # за сколько до начала задачи шлём напоминание
+
+logger = logging.getLogger(__name__)
 
 
 class ServiceError(Exception):
@@ -39,6 +47,7 @@ def respond(task, user):
     if response.status == TaskResponse.Status.CANCELLED:
         # раньше отменил, теперь передумал: откликаемся снова
         response.status = TaskResponse.Status.PENDING
+        response.reminder_sent_at = None
         response.save()
         return response
     if response.status == TaskResponse.Status.REJECTED:
@@ -117,3 +126,53 @@ def hours_of(volunteer):
 
 def total_hours(records):
     return records.filter(attended=True).aggregate(total=Sum("hours"))["total"] or Decimal("0")
+
+
+# ---------- Напоминания (этап 6) ----------
+
+
+def responses_to_remind(now=None):
+    """Подтверждённые волонтёры, чья открытая задача начнётся в ближайшие 24 часа и кому ещё не писали."""
+    now = now or timezone.now()
+    return (
+        TaskResponse.objects.filter(
+            status=TaskResponse.Status.CONFIRMED,
+            reminder_sent_at__isnull=True,
+            task__status=Task.Status.OPEN,
+            task__starts_at__gt=now,
+            task__starts_at__lte=now + REMIND_BEFORE,
+        )
+        .exclude(volunteer__email="")
+        .select_related("task", "task__ngo", "volunteer")
+    )
+
+
+def send_reminder(response):
+    """Отправляет одно письмо-напоминание и запоминает, что отправили."""
+    context = {"response": response, "task": response.task, "volunteer": response.volunteer}
+    send_mail(
+        subject=f"HelpHub: напоминание о задаче «{response.task.title}»",
+        message=render_to_string("emails/reminder.txt", context),
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[response.volunteer.email],
+    )
+    response.reminder_sent_at = timezone.now()
+    response.save(update_fields=["reminder_sent_at"])
+
+
+def send_due_reminders(now=None):
+    """Шлёт все напоминания, которые пора отправить. Возвращает (отправлено, ошибок)."""
+    sent = failed = 0
+    for response in responses_to_remind(now):
+        try:
+            send_reminder(response)
+            sent += 1
+        except Exception:  # одна ошибка почты не должна остановить остальные письма
+            logger.exception("Не удалось отправить напоминание (отклик %s)", response.pk)
+            failed += 1
+    return sent, failed
+
+
+def reset_reminders(task):
+    """НКО перенесла задачу — напоминание нужно прислать заново."""
+    task.responses.update(reminder_sent_at=None)

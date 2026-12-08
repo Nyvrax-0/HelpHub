@@ -12,7 +12,7 @@ class TaskAdmin(admin.ModelAdmin):
 
 @admin.register(TaskResponse)
 class TaskResponseAdmin(admin.ModelAdmin):
-    list_display = ("task", "volunteer", "status", "created_at")
+    list_display = ("task", "volunteer", "status", "reminder_sent_at", "created_at")
     list_filter = ("status",)
     search_fields = ("task__title", "volunteer__username")
 

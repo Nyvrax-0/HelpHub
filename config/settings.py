@@ -93,9 +93,16 @@ USE_TZ = True
 STATIC_URL = "static/"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# Письма пока печатаются в консоль (терминал), где запущен сервер.
-# Настоящую почту подключим на этапе «Напоминания».
-EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+# Почта. По умолчанию письма печатаются в консоль (удобно проверять).
+# Для настоящей отправки через Gmail впиши в .env настройки из .env.example (раздел «Почта»).
+EMAIL_BACKEND = os.getenv("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
+EMAIL_HOST = os.getenv("EMAIL_HOST", "smtp.gmail.com")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "True") == "True"
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")  # для Gmail — «пароль приложения», не обычный пароль
+EMAIL_TIMEOUT = 20
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", EMAIL_HOST_USER or "HelpHub <noreply@helphub.local>")
 
 # Чтобы сообщения об ошибках были красными в Bootstrap (там класс называется "danger")
 from django.contrib.messages import constants as message_constants  # noqa: E402

@@ -67,6 +67,8 @@ class TaskResponse(models.Model):
     status = models.CharField("Статус", max_length=20, choices=Status.choices, default=Status.PENDING)
     created_at = models.DateTimeField("Создан", auto_now_add=True)
     updated_at = models.DateTimeField("Изменён", auto_now=True)
+    # когда отправили письмо-напоминание (пусто — ещё не отправляли)
+    reminder_sent_at = models.DateTimeField("Напоминание отправлено", null=True, blank=True)
 
     class Meta:
         verbose_name = "Отклик"
