@@ -14,7 +14,7 @@ services:
     plan: free
     region: frankfurt
     buildCommand: ./build.sh
-    startCommand: gunicorn config.wsgi:application
+    startCommand: ./start.sh
     envVars:
       - key: DATABASE_URL
         fromDatabase:

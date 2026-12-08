@@ -163,7 +163,7 @@
 
 ## Деплой на Render
 
-В репозитории лежат `render.yaml` (сайт + база PostgreSQL), `build.sh` (зависимости, статика, миграции, админ) и `.python-version`.
+В репозитории лежат `render.yaml` (сайт + база PostgreSQL), `build.sh` (зависимости и статика), `start.sh` (миграции, админ, запуск gunicorn) и `.python-version`.
 
 1. render.com → **New → Blueprint** → выбрать этот репозиторий → Apply.
 2. Render попросит значения переменных: `CORS_ALLOWED_ORIGINS` (адрес фронтенда на Vercel, без `/` в конце), `DJANGO_SUPERUSER_*` (логин, почта и пароль админа), `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `DEFAULT_FROM_EMAIL`.
