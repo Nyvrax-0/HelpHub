@@ -161,6 +161,18 @@
 
     0 * * * * cd ~/Desktop/HelpHub && venv/bin/python manage.py send_reminders >> reminders.log 2>&1
 
+## Деплой на Render
+
+В репозитории лежат `render.yaml` (сайт + база PostgreSQL), `build.sh` (зависимости, статика, миграции, админ) и `.python-version`.
+
+1. render.com → **New → Blueprint** → выбрать этот репозиторий → Apply.
+2. Render попросит значения переменных: `CORS_ALLOWED_ORIGINS` (адрес фронтенда на Vercel, без `/` в конце), `DJANGO_SUPERUSER_*` (логин, почта и пароль админа), `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `DEFAULT_FROM_EMAIL`.
+3. После сборки API доступно на `https://<имя>.onrender.com/api/`, Swagger — `/api/docs/`, админка — `/admin/`.
+
+На бесплатном тарифе сайт засыпает через 15 минут без запросов: первый запрос после сна идёт около минуты. Бесплатная база Render живёт 30 дней.
+
+**Напоминания по расписанию.** Cron у Render платный, поэтому `send_reminders` раз в час запускает GitHub Actions (`.github/workflows/reminders.yml`). В репозитории на GitHub: Settings → Secrets and variables → Actions → добавить `DATABASE_URL` (External Database URL с Render), `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`. Проверить вручную: вкладка Actions → «Напоминания волонтёрам» → Run workflow.
+
 ## Тесты
 
     python manage.py test

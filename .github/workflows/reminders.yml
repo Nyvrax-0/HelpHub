@@ -1,0 +1,29 @@
+# Раз в час отправляем напоминания волонтёрам (у Render cron платный, а GitHub Actions — бесплатно).
+# Нужны секреты репозитория: DATABASE_URL (External URL базы с Render), EMAIL_HOST_USER, EMAIL_HOST_PASSWORD.
+name: Напоминания волонтёрам
+
+on:
+  schedule:
+    - cron: "0 * * * *"
+  workflow_dispatch: # можно запустить вручную во вкладке Actions
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python manage.py send_reminders
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SECRET_KEY: reminders-only
+          DEBUG: "False"
+          TIME_ZONE: Asia/Bishkek
+          EMAIL_BACKEND: django.core.mail.backends.smtp.EmailBackend
+          EMAIL_HOST_USER: ${{ secrets.EMAIL_HOST_USER }}
+          EMAIL_HOST_PASSWORD: ${{ secrets.EMAIL_HOST_PASSWORD }}
+          DEFAULT_FROM_EMAIL: HelpHub <${{ secrets.EMAIL_HOST_USER }}>

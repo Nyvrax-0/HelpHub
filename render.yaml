@@ -1,0 +1,46 @@
+# Blueprint для Render: сайт (Django) + база PostgreSQL.
+# Render → New → Blueprint → выбрать этот репозиторий.
+databases:
+  - name: helphub-db
+    plan: free
+    databaseName: helphub
+    user: helphub
+
+services:
+  - type: web
+    name: helphub
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: ./build.sh
+    startCommand: gunicorn config.wsgi:application
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: helphub-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DEBUG
+        value: "False"
+      - key: TIME_ZONE
+        value: Asia/Bishkek
+      # адрес фронтенда на Vercel, например https://helphub-frontend.vercel.app
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      # админ создаётся при первой сборке
+      - key: DJANGO_SUPERUSER_USERNAME
+        sync: false
+      - key: DJANGO_SUPERUSER_EMAIL
+        sync: false
+      - key: DJANGO_SUPERUSER_PASSWORD
+        sync: false
+      # почта Gmail для напоминаний
+      - key: EMAIL_BACKEND
+        value: django.core.mail.backends.smtp.EmailBackend
+      - key: EMAIL_HOST_USER
+        sync: false
+      - key: EMAIL_HOST_PASSWORD
+        sync: false
+      - key: DEFAULT_FROM_EMAIL
+        sync: false
