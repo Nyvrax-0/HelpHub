@@ -1,14 +1,16 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
+from . import services
 from .forms import HoursForm, TaskForm
-from .models import Task, TaskResponse, VolunteerHours
+from .models import Task, TaskResponse
+from .services import ServiceError
 
 
 def task_list(request):
@@ -93,27 +95,11 @@ def my_tasks(request):
 def respond(request, pk):
     """Волонтёр нажал «Откликнуться»."""
     task = get_object_or_404(Task, pk=pk)
-
-    if not request.user.is_volunteer:
-        messages.error(request, "Откликаться могут только волонтёры.")
-    elif task.status != Task.Status.OPEN or task.starts_at < timezone.now():
-        messages.error(request, "Эта задача уже закрыта.")
-    elif task.is_full:
-        messages.error(request, "На эту задачу уже набрали волонтёров.")
-    else:
-        response, created = TaskResponse.objects.get_or_create(task=task, volunteer=request.user)
-        if created:
-            messages.success(request, "Вы откликнулись! НКО скоро ответит.")
-        elif response.status == TaskResponse.Status.CANCELLED:
-            # раньше отменил, теперь передумал: откликаемся снова
-            response.status = TaskResponse.Status.PENDING
-            response.save()
-            messages.success(request, "Вы снова откликнулись на задачу.")
-        elif response.status == TaskResponse.Status.REJECTED:
-            messages.error(request, "НКО уже отклонила ваш отклик на эту задачу.")
-        else:
-            messages.info(request, "Вы уже откликнулись на эту задачу.")
-
+    try:
+        services.respond(task, request.user)
+        messages.success(request, "Вы откликнулись! НКО скоро ответит.")
+    except ServiceError as e:
+        messages.error(request, str(e))
     return redirect(task)
 
 
@@ -122,10 +108,11 @@ def respond(request, pk):
 def cancel_response(request, pk):
     """Волонтёр отменяет свой отклик. pk здесь — id отклика."""
     response = get_object_or_404(TaskResponse, pk=pk, volunteer=request.user)
-    if response.is_active:
-        response.status = TaskResponse.Status.CANCELLED
-        response.save()
+    try:
+        services.cancel(response)
         messages.success(request, "Отклик отменён.")
+    except ServiceError as e:
+        messages.error(request, str(e))
     # вернуться туда, откуда нажали (только на наш же сайт, чужие адреса игнорируем)
     next_url = request.POST.get("next", "")
     if url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
@@ -138,14 +125,11 @@ def cancel_response(request, pk):
 def confirm_response(request, pk):
     """НКО подтверждает волонтёра. Только автор задачи."""
     response = get_object_or_404(TaskResponse.objects.select_related("task"), pk=pk, task__ngo=request.user)
-    if response.status != TaskResponse.Status.PENDING:
-        messages.error(request, "Подтвердить можно только отклик, который ждёт ответа.")
-    elif response.task.is_full:
-        messages.error(request, "Уже подтверждено нужное число волонтёров.")
-    else:
-        response.status = TaskResponse.Status.CONFIRMED
-        response.save()
+    try:
+        services.confirm(response)
         messages.success(request, f"Волонтёр {response.volunteer} подтверждён.")
+    except ServiceError as e:
+        messages.error(request, str(e))
     return redirect(response.task)
 
 
@@ -154,10 +138,11 @@ def confirm_response(request, pk):
 def reject_response(request, pk):
     """НКО отклоняет волонтёра. Только автор задачи."""
     response = get_object_or_404(TaskResponse.objects.select_related("task"), pk=pk, task__ngo=request.user)
-    if response.is_active:
-        response.status = TaskResponse.Status.REJECTED
-        response.save()
+    try:
+        services.reject(response)
         messages.success(request, f"Отклик волонтёра {response.volunteer} отклонён.")
+    except ServiceError as e:
+        messages.error(request, str(e))
     return redirect(response.task)
 
 
@@ -182,24 +167,16 @@ def set_hours(request, pk):
         pk=pk,
         task__ngo=request.user,  # только автор задачи
     )
-    task = response.task
-
-    if response.status != TaskResponse.Status.CONFIRMED:
-        messages.error(request, "Часы можно отметить только подтверждённому волонтёру.")
-    elif task.starts_at > timezone.now():
-        messages.error(request, "Часы отмечают после начала задачи.")
-    else:
-        # если часы уже отмечали — редактируем ту же запись, иначе создаём новую
-        instance = VolunteerHours.objects.filter(response=response).first() or VolunteerHours(response=response)
-        form = HoursForm(request.POST, instance=instance)
-        if form.is_valid():
-            form.save()
-            messages.success(request, f"Часы волонтёра {response.volunteer} сохранены.")
-        else:
-            errors = "; ".join(e for errs in form.errors.values() for e in errs)
-            messages.error(request, errors)
-
-    return redirect(task)
+    form = HoursForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, "; ".join(e for errs in form.errors.values() for e in errs))
+        return redirect(response.task)
+    try:
+        services.set_hours(response, form.cleaned_data["attended"], form.cleaned_data["hours"])
+        messages.success(request, f"Часы волонтёра {response.volunteer} сохранены.")
+    except ServiceError as e:
+        messages.error(request, str(e))
+    return redirect(response.task)
 
 
 @login_required
@@ -207,13 +184,5 @@ def my_hours(request):
     """Страница волонтёра «Мои часы»: итого и список задач."""
     if not request.user.is_volunteer:
         return redirect("task_list")
-    records = (
-        VolunteerHours.objects.filter(
-            response__volunteer=request.user,
-            response__status=TaskResponse.Status.CONFIRMED,
-        )
-        .select_related("response__task", "response__task__ngo")
-        .order_by("-response__task__starts_at")
-    )
-    total = records.filter(attended=True).aggregate(total=Sum("hours"))["total"] or 0
-    return render(request, "tasks/my_hours.html", {"records": records, "total": total})
+    records = services.hours_of(request.user)
+    return render(request, "tasks/my_hours.html", {"records": records, "total": services.total_hours(records)})

@@ -79,7 +79,9 @@
 | `tasks/models.py` | модели задачи (Task), отклика (TaskResponse: ждёт / подтверждён / отклонён / отменён) и часов (VolunteerHours: пришёл или нет, сколько часов) |
 | `tasks/forms.py` | форма задачи (дата не в прошлом) и форма часов (пришёл → от 0 до 24 ч, не пришёл → 0) |
 | `tasks/views.py` | список задач с фильтрами, карточка задачи, создание (только НКО), «Мои задачи», отклики, часы |
+| `tasks/services.py` | правила откликов и часов (общие для сайта и API) |
 | `tasks/tests.py` | автотесты для задач |
+| `api/` | REST API: `serializers.py` (JSON ↔ модели), `views.py` (эндпоинты), `permissions.py` (кто что может), `urls.py`, `tests.py` |
 | `templates/` | HTML-страницы (base.html это общий каркас) |
 | `.env` | секреты (пароль БД). В GitHub НЕ попадает |
 
@@ -100,6 +102,42 @@
 | `/tasks/<id>/` | карточка задачи: волонтёр откликается, НКО-автор видит отклики |
 | `/tasks/responses/` | мои отклики (только волонтёр) |
 | `/tasks/hours/` | мои часы: итого и список задач (только волонтёр) |
+
+## REST API (для отдельного фронтенда)
+
+Бэкенд отдаёт REST API на Django REST Framework. Документация и «песочница» для запросов:
+
+- **Swagger:** http://127.0.0.1:8000/api/docs/
+- ReDoc: http://127.0.0.1:8000/api/redoc/
+- схема OpenAPI (для генерации клиента на фронте): http://127.0.0.1:8000/api/schema/
+
+**Как войти в Swagger:** `POST /api/auth/login/` с username и password → скопируй `access` → кнопка **Authorize** сверху → вставь токен (без слова Bearer).
+
+Фронтенд шлёт токен в заголовке `Authorization: Bearer <access>`. Access живёт 1 час, refresh 7 дней (`POST /api/auth/refresh/`).
+
+| Метод и адрес | Кто | Что делает |
+|---|---|---|
+| `POST /api/auth/register/` | все | регистрация (role: `volunteer` или `ngo`) |
+| `POST /api/auth/login/` | все | вход, выдаёт `access` и `refresh` |
+| `POST /api/auth/refresh/` | все | новый `access` по `refresh` |
+| `GET / PATCH /api/auth/me/` | вошедший | мой профиль (роль менять нельзя) |
+| `GET /api/tasks/?city=&date=` | все | открытые задачи, фильтры по городу и дате |
+| `GET /api/tasks/{id}/` | все | одна задача |
+| `POST /api/tasks/` | НКО | создать задачу |
+| `PATCH / DELETE /api/tasks/{id}/` | НКО-автор | изменить (например `status: closed`) / удалить |
+| `GET /api/tasks/my/` | НКО | мои задачи + число новых откликов |
+| `POST /api/tasks/{id}/respond/` | волонтёр | откликнуться |
+| `GET /api/tasks/{id}/responses/` | НКО-автор | отклики на задачу |
+| `GET /api/responses/` | вошедший | волонтёр — свои отклики, НКО — отклики на свои задачи |
+| `POST /api/responses/{id}/cancel/` | волонтёр | отменить свой отклик |
+| `POST /api/responses/{id}/confirm/` | НКО-автор | подтвердить |
+| `POST /api/responses/{id}/reject/` | НКО-автор | отклонить |
+| `POST /api/responses/{id}/hours/` | НКО-автор | часы: `{"attended": true, "hours": 3.5}` |
+| `GET /api/hours/` | волонтёр | мои часы: `total` и список |
+
+Если правило не разрешает действие (второй отклик, лимит волонтёров, часы до начала задачи), API отвечает `400` с текстом в поле `detail`.
+
+Разрешённые адреса фронтенда (CORS) задаются в `.env`: `CORS_ALLOWED_ORIGINS=http://localhost:5173`.
 
 ## Тесты
 

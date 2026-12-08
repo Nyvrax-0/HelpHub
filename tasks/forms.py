@@ -3,7 +3,8 @@ from django.utils import timezone
 
 from accounts.forms import style_fields
 
-from .models import Task, VolunteerHours
+from . import services
+from .models import Task
 
 
 class TaskForm(forms.ModelForm):
@@ -33,21 +34,18 @@ class TaskForm(forms.ModelForm):
         return count
 
 
-class HoursForm(forms.ModelForm):
+class HoursForm(forms.Form):
     """НКО отмечает: пришёл ли волонтёр и сколько часов отработал."""
 
-    class Meta:
-        model = VolunteerHours
-        fields = ("attended", "hours")
+    attended = forms.BooleanField(label="Пришёл", required=False)
+    hours = forms.DecimalField(label="Часов", max_digits=4, decimal_places=1, required=False)
 
     def clean(self):
         cleaned = super().clean()
-        attended = cleaned.get("attended")
-        hours = cleaned.get("hours")
-        if not attended:
-            cleaned["hours"] = 0  # не пришёл — значит 0 часов
-        elif hours is None or hours <= 0:
-            self.add_error("hours", "Если волонтёр пришёл, укажите, сколько часов он отработал.")
-        elif hours > 24:
-            self.add_error("hours", "Больше 24 часов за одну задачу не бывает.")
+        if self.errors:
+            return cleaned
+        try:
+            cleaned["hours"] = services.clean_hours(cleaned.get("attended"), cleaned.get("hours"))
+        except services.ServiceError as e:
+            self.add_error("hours", str(e))
         return cleaned

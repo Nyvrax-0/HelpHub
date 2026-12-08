@@ -19,14 +19,20 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    # сторонние библиотеки
+    "rest_framework",  # Django REST Framework: делаем API
+    "drf_spectacular",  # документация API (Swagger)
+    "corsheaders",  # разрешаем фронтенду с другого адреса ходить в API
     # наши приложения
     "accounts",
     "tasks",
+    "api",
 ]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
+    "corsheaders.middleware.CorsMiddleware",  # должен стоять перед CommonMiddleware
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
@@ -95,3 +101,48 @@ EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 from django.contrib.messages import constants as message_constants  # noqa: E402
 
 MESSAGE_TAGS = {message_constants.ERROR: "danger"}
+
+
+# ---------- API ----------
+from datetime import timedelta  # noqa: E402
+
+REST_FRAMEWORK = {
+    # фронтенд присылает токен в заголовке: Authorization: Bearer <access>
+    # сессия нужна, чтобы Swagger работал и после входа в админку
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "rest_framework.authentication.SessionAuthentication",
+    ],
+    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticatedOrReadOnly"],
+    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
+    "PAGE_SIZE": 20,
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(hours=1),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "AUTH_HEADER_TYPES": ("Bearer",),
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "HelpHub API",
+    "DESCRIPTION": "API платформы HelpHub: НКО публикуют задачи, волонтёры откликаются, НКО отмечают часы.",
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "COMPONENT_SPLIT_REQUEST": True,
+    "SWAGGER_UI_SETTINGS": {"persistAuthorization": True},  # токен не слетает после перезагрузки страницы
+    # у задачи и у отклика оба поля называются status — даём им понятные имена в схеме
+    "ENUM_NAME_OVERRIDES": {
+        "TaskStatusEnum": "tasks.models.Task.Status",
+        "ResponseStatusEnum": "tasks.models.TaskResponse.Status",
+        "RoleEnum": "accounts.models.User.Role",
+    },
+}
+
+# Адреса фронтенда, которым разрешено ходить в API (через запятую в .env)
+CORS_ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:3000").split(",")
+    if o.strip()
+]

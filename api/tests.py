@@ -1,0 +1,230 @@
+from datetime import timedelta
+
+from django.utils import timezone
+from rest_framework.test import APITestCase
+
+from accounts.models import User
+from tasks.models import Task, TaskResponse, VolunteerHours
+
+PASSWORD = "Strong-pass-123"
+
+
+class BaseAPITest(APITestCase):
+    def setUp(self):
+        self.ngo = User.objects.create_user("ngo", "ngo@example.com", PASSWORD, role=User.Role.NGO)
+        self.other_ngo = User.objects.create_user("ngo2", "ngo2@example.com", PASSWORD, role=User.Role.NGO)
+        self.vol = User.objects.create_user("vol", "vol@example.com", PASSWORD)
+        self.vol2 = User.objects.create_user("vol2", "vol2@example.com", PASSWORD)
+        self.task = self.make_task()
+
+    def make_task(self, **kwargs):
+        data = {"ngo": self.ngo, "title": "Раздача еды", "description": "Помочь", "city": "Бишкек",
+                "starts_at": timezone.now() + timedelta(days=2), "volunteers_needed": 1}
+        data.update(kwargs)
+        return Task.objects.create(**data)
+
+    def as_user(self, user):
+        self.client.force_authenticate(user)
+
+
+class AuthTests(BaseAPITest):
+    def test_register_login_me(self):
+        r = self.client.post("/api/auth/register/", {
+            "username": "newngo", "email": "new@example.com", "password": PASSWORD, "role": "ngo", "city": "Ош",
+        })
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertNotIn("password", r.data)
+
+        r = self.client.post("/api/auth/login/", {"username": "newngo", "password": PASSWORD})
+        self.assertEqual(r.status_code, 200)
+        access = r.data["access"]
+        self.assertIn("refresh", r.data)
+
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+        r = self.client.get("/api/auth/me/")
+        self.assertEqual((r.data["username"], r.data["role"]), ("newngo", "ngo"))
+
+    def test_register_weak_password(self):
+        r = self.client.post("/api/auth/register/", {"username": "x", "email": "x@example.com", "password": "123"})
+        self.assertEqual(r.status_code, 400)
+        self.assertFalse(User.objects.filter(username="x").exists())
+
+    def test_role_cannot_be_changed_via_me(self):
+        self.as_user(self.vol)
+        self.client.patch("/api/auth/me/", {"role": "ngo", "city": "Ош"})
+        self.vol.refresh_from_db()
+        self.assertEqual((self.vol.role, self.vol.city), ("volunteer", "Ош"))
+
+    def test_me_requires_auth(self):
+        self.assertEqual(self.client.get("/api/auth/me/").status_code, 401)
+
+
+class TaskAPITests(BaseAPITest):
+    def task_payload(self, **kwargs):
+        data = {"title": "Субботник", "description": "Уборка", "city": "Бишкек",
+                "starts_at": (timezone.now() + timedelta(days=3)).isoformat(), "volunteers_needed": 3}
+        data.update(kwargs)
+        return data
+
+    def test_list_is_public_and_shows_only_open(self):
+        self.make_task(title="Закрытая", status=Task.Status.CLOSED)
+        r = self.client.get("/api/tasks/")
+        self.assertEqual(r.status_code, 200)
+        titles = [t["title"] for t in r.data["results"]]
+        self.assertEqual(titles, ["Раздача еды"])
+
+    def test_filters(self):
+        self.make_task(title="В Оше", city="Ош", starts_at=timezone.now() + timedelta(days=10))
+        r = self.client.get("/api/tasks/", {"city": "Ош"})
+        self.assertEqual([t["title"] for t in r.data["results"]], ["В Оше"])
+        day = timezone.localtime(self.task.starts_at).date().isoformat()
+        r = self.client.get("/api/tasks/", {"date": day})
+        self.assertEqual([t["title"] for t in r.data["results"]], ["Раздача еды"])
+        r = self.client.get("/api/tasks/", {"date": "2026-13-45"})  # кривая дата игнорируется
+        self.assertEqual(r.status_code, 200)
+
+    def test_ngo_creates_task(self):
+        self.as_user(self.ngo)
+        r = self.client.post("/api/tasks/", self.task_payload())
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(r.data["ngo"]["username"], "ngo")
+        self.assertEqual(r.data["confirmed_count"], 0)
+
+    def test_volunteer_and_anonymous_cannot_create(self):
+        self.as_user(self.vol)
+        self.assertEqual(self.client.post("/api/tasks/", self.task_payload()).status_code, 403)
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.post("/api/tasks/", self.task_payload()).status_code, 401)
+
+    def test_create_validation(self):
+        self.as_user(self.ngo)
+        past = (timezone.now() - timedelta(days=1)).isoformat()
+        self.assertEqual(self.client.post("/api/tasks/", self.task_payload(starts_at=past)).status_code, 400)
+        self.assertEqual(self.client.post("/api/tasks/", self.task_payload(volunteers_needed=0)).status_code, 400)
+
+    def test_only_owner_edits_and_deletes(self):
+        url = f"/api/tasks/{self.task.pk}/"
+        self.as_user(self.other_ngo)
+        self.assertEqual(self.client.patch(url, {"title": "Взлом"}).status_code, 403)
+        self.assertEqual(self.client.delete(url).status_code, 403)
+        self.as_user(self.ngo)
+        r = self.client.patch(url, {"status": "closed"})
+        self.assertEqual((r.status_code, r.data["status"]), (200, "closed"))
+        self.assertEqual(self.client.delete(url).status_code, 204)
+
+    def test_my_tasks(self):
+        self.make_task(ngo=self.other_ngo, title="Чужая")
+        TaskResponse.objects.create(task=self.task, volunteer=self.vol)
+        self.as_user(self.ngo)
+        r = self.client.get("/api/tasks/my/")
+        self.assertEqual([(t["title"], t["pending_count"]) for t in r.data["results"]], [("Раздача еды", 1)])
+        self.as_user(self.vol)
+        self.assertEqual(self.client.get("/api/tasks/my/").status_code, 403)
+
+
+class ResponseAPITests(BaseAPITest):
+    def respond(self, user, task=None):
+        self.as_user(user)
+        return self.client.post(f"/api/tasks/{(task or self.task).pk}/respond/")
+
+    def test_respond_flow(self):
+        r = self.respond(self.vol)
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.data["status"], "pending")
+        # второй раз — 400 с понятным текстом
+        r = self.respond(self.vol)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("уже откликнулись", r.data["detail"])
+        self.assertEqual(TaskResponse.objects.count(), 1)
+
+    def test_ngo_cannot_respond(self):
+        self.assertEqual(self.respond(self.ngo).status_code, 403)
+
+    def test_respond_closed_task(self):
+        self.task.status = Task.Status.CLOSED
+        self.task.save()
+        self.assertEqual(self.respond(self.vol).status_code, 400)
+
+    def test_cancel_and_respond_again(self):
+        rid = self.respond(self.vol).data["id"]
+        r = self.client.post(f"/api/responses/{rid}/cancel/")
+        self.assertEqual(r.data["status"], "cancelled")
+        self.assertEqual(self.respond(self.vol).data["status"], "pending")
+
+    def test_volunteer_sees_only_own_responses(self):
+        self.respond(self.vol)
+        other = self.respond(self.vol2).data["id"]
+        self.as_user(self.vol)
+        r = self.client.get("/api/responses/")
+        self.assertEqual([x["volunteer"]["username"] for x in r.data["results"]], ["vol"])
+        self.assertEqual(self.client.post(f"/api/responses/{other}/cancel/").status_code, 404)
+
+    def test_ngo_confirms_rejects_and_limit(self):
+        r1 = self.respond(self.vol).data["id"]
+        r2 = self.respond(self.vol2).data["id"]
+        self.as_user(self.ngo)
+        self.assertEqual(self.client.get(f"/api/tasks/{self.task.pk}/responses/").status_code, 200)
+        self.assertEqual(self.client.post(f"/api/responses/{r1}/confirm/").data["status"], "confirmed")
+        # нужен 1 волонтёр — второго подтвердить нельзя
+        r = self.client.post(f"/api/responses/{r2}/confirm/")
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.client.post(f"/api/responses/{r2}/reject/").data["status"], "rejected")
+
+    def test_other_ngo_cannot_touch_responses(self):
+        rid = self.respond(self.vol).data["id"]
+        self.as_user(self.other_ngo)
+        self.assertEqual(self.client.post(f"/api/responses/{rid}/confirm/").status_code, 404)
+        self.assertEqual(self.client.get(f"/api/tasks/{self.task.pk}/responses/").status_code, 403)
+
+    def test_volunteer_cannot_confirm_own_response(self):
+        rid = self.respond(self.vol).data["id"]
+        self.assertEqual(self.client.post(f"/api/responses/{rid}/confirm/").status_code, 403)
+
+
+class HoursAPITests(BaseAPITest):
+    def setUp(self):
+        super().setUp()
+        self.task.starts_at = timezone.now() - timedelta(days=1)  # задача уже прошла
+        self.task.save()
+        self.resp = TaskResponse.objects.create(task=self.task, volunteer=self.vol, status="confirmed")
+        self.url = f"/api/responses/{self.resp.pk}/hours/"
+
+    def test_ngo_sets_and_edits_hours(self):
+        self.as_user(self.ngo)
+        r = self.client.post(self.url, {"attended": True, "hours": "3.5"})
+        self.assertEqual((r.status_code, r.data["hours"]), (200, "3.5"))
+        self.client.post(self.url, {"attended": True, "hours": "4"})
+        self.assertEqual(VolunteerHours.objects.get().hours, 4)
+
+    def test_not_attended_is_zero(self):
+        self.as_user(self.ngo)
+        r = self.client.post(self.url, {"attended": False})
+        self.assertEqual(r.data["hours"], "0.0")
+
+    def test_hours_validation_and_timing(self):
+        self.as_user(self.ngo)
+        self.assertEqual(self.client.post(self.url, {"attended": True, "hours": "30"}).status_code, 400)
+        self.assertEqual(self.client.post(self.url, {"attended": True}).status_code, 400)
+        self.task.starts_at = timezone.now() + timedelta(days=1)
+        self.task.save()
+        self.assertEqual(self.client.post(self.url, {"attended": True, "hours": "2"}).status_code, 400)
+        self.assertFalse(VolunteerHours.objects.exists())
+
+    def test_volunteer_cannot_set_own_hours(self):
+        self.as_user(self.vol)
+        self.assertEqual(self.client.post(self.url, {"attended": True, "hours": "8"}).status_code, 403)
+
+    def test_my_hours(self):
+        VolunteerHours.objects.create(response=self.resp, attended=True, hours=3.5)
+        self.as_user(self.vol)
+        r = self.client.get("/api/hours/")
+        self.assertEqual(r.data["total"], "3.5")
+        self.assertEqual(r.data["results"][0]["task"]["title"], "Раздача еды")
+        self.as_user(self.ngo)
+        self.assertEqual(self.client.get("/api/hours/").status_code, 403)
+
+
+class DocsTests(APITestCase):
+    def test_swagger_and_schema_open(self):
+        self.assertEqual(self.client.get("/api/docs/").status_code, 200)
+        self.assertEqual(self.client.get("/api/schema/").status_code, 200)
