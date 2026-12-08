@@ -16,6 +16,9 @@ urlpatterns = [
     path("auth/me/", views.MeView.as_view(), name="api-me"),
     # часы волонтёра
     path("hours/", views.MyHoursView.as_view(), name="api-my-hours"),
+    # фото объекта: сама картинка и удаление
+    path("photos/<int:pk>.jpg", views.photo_file, name="api-photo"),
+    path("photos/<int:pk>/", views.PhotoDeleteView.as_view(), name="api-photo-delete"),
     # задачи и отклики (ViewSet'ы через router)
     path("", include(router.urls)),
     # документация

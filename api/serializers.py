@@ -1,10 +1,11 @@
 from django.contrib.auth.password_validation import validate_password
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
+from django.urls import reverse
 from rest_framework import serializers
 
 from accounts.models import User
-from tasks.models import Task, TaskResponse, VolunteerHours
+from tasks.models import Task, TaskPhoto, TaskResponse, VolunteerHours
 
 # ---------- Пользователи ----------
 
@@ -52,16 +53,34 @@ class VolunteerShortSerializer(serializers.ModelSerializer):
 # ---------- Задачи ----------
 
 
+class TaskPhotoSerializer(serializers.ModelSerializer):
+    url = serializers.SerializerMethodField(help_text="Адрес картинки (JPEG)")
+
+    class Meta:
+        model = TaskPhoto
+        fields = ("id", "url", "width", "height")
+
+    def get_url(self, obj) -> str:
+        path = reverse("api-photo", args=[obj.pk])
+        request = self.context.get("request")
+        return request.build_absolute_uri(path) if request else path
+
+
+class PhotoUploadSerializer(serializers.Serializer):
+    image = serializers.ImageField(help_text="Фото объекта: JPG, PNG или WEBP, до 10 МБ")
+
+
 class TaskSerializer(serializers.ModelSerializer):
     ngo = NGOShortSerializer(read_only=True)
     confirmed_count = serializers.SerializerMethodField(help_text="Сколько волонтёров уже подтверждено")
     volunteers_needed = serializers.IntegerField(min_value=1, default=1)
+    photos = TaskPhotoSerializer(many=True, read_only=True)
 
     class Meta:
         model = Task
         fields = (
             "id", "ngo", "title", "description", "city", "address", "starts_at",
-            "volunteers_needed", "confirmed_count", "status", "created_at",
+            "volunteers_needed", "confirmed_count", "status", "created_at", "photos",
         )
         read_only_fields = ("id", "ngo", "created_at")
 

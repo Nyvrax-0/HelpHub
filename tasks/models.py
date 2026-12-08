@@ -104,3 +104,25 @@ class VolunteerHours(models.Model):
 
     def __str__(self):
         return f"{self.response.volunteer}: {self.hours} ч ({self.response.task})"
+
+
+class TaskPhoto(models.Model):
+    """Фото объекта к задаче: где будут работать волонтёры.
+
+    Картинку храним прямо в базе (сжатый JPEG): на бесплатном хостинге файлы на диске
+    пропадают при каждом перезапуске, а база остаётся.
+    """
+
+    task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name="photos", verbose_name="Задача")
+    data = models.BinaryField("Картинка (JPEG)")
+    width = models.PositiveIntegerField("Ширина", default=0)
+    height = models.PositiveIntegerField("Высота", default=0)
+    created_at = models.DateTimeField("Загружено", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Фото объекта"
+        verbose_name_plural = "Фото объекта"
+        ordering = ["created_at", "id"]
+
+    def __str__(self):
+        return f"Фото #{self.pk} — {self.task}"

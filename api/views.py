@@ -1,14 +1,18 @@
-from django.db.models import Count, Q
+from django.db.models import Count, Prefetch, Q
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
+from django.views.decorators.cache import cache_control
 from django.utils.dateparse import parse_date
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import generics, permissions, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.response import Response
 
-from tasks import services
-from tasks.models import Task, TaskResponse
+from tasks import photos as photo_service, services
+from tasks.models import Task, TaskPhoto, TaskResponse
 from tasks.services import ServiceError
 
 from .permissions import IsNGO, IsTaskOwner, IsVolunteer
@@ -16,7 +20,9 @@ from .serializers import (
     HoursInputSerializer,
     MyHoursSerializer,
     MyTaskSerializer,
+    PhotoUploadSerializer,
     RegisterSerializer,
+    TaskPhotoSerializer,
     TaskResponseSerializer,
     TaskSerializer,
     UserSerializer,
@@ -40,8 +46,9 @@ def run(func, *args):
 
 
 def with_counts(queryset):
-    """Добавляет к задачам число подтверждённых и ждущих откликов (одним запросом)."""
-    return queryset.annotate(
+    """Добавляет к задачам число подтверждённых и ждущих откликов (одним запросом) и список фото без самих картинок."""
+    photos_qs = TaskPhoto.objects.only("id", "task_id", "width", "height", "created_at")
+    return queryset.prefetch_related(Prefetch("photos", queryset=photos_qs)).annotate(
         confirmed=Count("responses", filter=Q(responses__status=TaskResponse.Status.CONFIRMED)),
         pending_count=Count("responses", filter=Q(responses__status=TaskResponse.Status.PENDING)),
     )
@@ -124,7 +131,7 @@ class TaskViewSet(viewsets.ModelViewSet):
     def my(self, request):
         qs = with_counts(request.user.tasks.select_related("ngo")).order_by("starts_at")
         page = self.paginate_queryset(qs)
-        return self.get_paginated_response(MyTaskSerializer(page, many=True).data)
+        return self.get_paginated_response(MyTaskSerializer(page, many=True, context={"request": request}).data)
 
     @extend_schema(summary="Откликнуться на задачу (для волонтёра)", request=None,
                    responses={201: TaskResponseSerializer})
@@ -145,6 +152,37 @@ class TaskViewSet(viewsets.ModelViewSet):
             .order_by("created_at")
         )
         return Response(TaskResponseSerializer(qs, many=True).data)
+
+    @extend_schema(summary="Загрузить фото объекта (для НКО-автора)", request={"multipart/form-data": PhotoUploadSerializer},
+                   responses={201: TaskPhotoSerializer})
+    @action(detail=True, methods=["post"], permission_classes=[IsNGO],
+            parser_classes=[MultiPartParser, FormParser])
+    def photos(self, request, pk=None):
+        task = self.get_object()
+        if task.ngo_id != request.user.id:
+            raise PermissionDenied("Это не ваша задача.")
+        upload = PhotoUploadSerializer(data=request.data)
+        upload.is_valid(raise_exception=True)
+        photo = run(photo_service.add_photo, task, upload.validated_data["image"])
+        return Response(TaskPhotoSerializer(photo, context={"request": request}).data, status=status.HTTP_201_CREATED)
+
+
+# ---------- Фото объекта ----------
+
+
+@extend_schema(tags=["Фото"], summary="Удалить фото (для НКО-автора)", responses={204: None})
+class PhotoDeleteView(generics.DestroyAPIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return TaskPhoto.objects.filter(task__ngo=self.request.user).only("id", "task_id")
+
+
+@cache_control(public=True, max_age=60 * 60 * 24 * 30, immutable=True)
+def photo_file(request, pk):
+    """Сама картинка: /api/photos/<id>.jpg. Отдельный адрес, чтобы браузер её кешировал."""
+    photo = get_object_or_404(TaskPhoto, pk=pk)
+    return HttpResponse(bytes(photo.data), content_type="image/jpeg")
 
 
 # ---------- Отклики ----------

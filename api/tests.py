@@ -4,7 +4,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from accounts.models import User
-from tasks.models import Task, TaskResponse, VolunteerHours
+from tasks.models import Task, TaskPhoto, TaskResponse, VolunteerHours
 
 PASSWORD = "Strong-pass-123"
 
@@ -229,6 +229,74 @@ class HoursAPITests(BaseAPITest):
         self.assertEqual(r.data["results"][0]["task"]["title"], "Раздача еды")
         self.as_user(self.ngo)
         self.assertEqual(self.client.get("/api/hours/").status_code, 403)
+
+
+class PhotoAPITests(BaseAPITest):
+    @staticmethod
+    def image(name="photo.png", size=(2400, 1200), fmt="PNG"):
+        from io import BytesIO
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from PIL import Image
+
+        buf = BytesIO()
+        Image.new("RGB", size, (30, 120, 200)).save(buf, fmt)
+        return SimpleUploadedFile(name, buf.getvalue(), content_type="image/png")
+
+    def upload(self, task=None, file=None):
+        task = task or self.task
+        return self.client.post(f"/api/tasks/{task.id}/photos/", {"image": file or self.image()}, format="multipart")
+
+    def test_owner_uploads_photo_it_is_compressed_and_shown_in_task(self):
+        self.as_user(self.ngo)
+        r = self.upload()
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual((r.data["width"], r.data["height"]), (1600, 800))  # уменьшено до 1600 по длинной стороне
+        self.assertTrue(r.data["url"].endswith(f"/api/photos/{r.data['id']}.jpg"))
+
+        task = self.client.get(f"/api/tasks/{self.task.id}/").data
+        self.assertEqual([p["id"] for p in task["photos"]], [r.data["id"]])
+        listed = self.client.get("/api/tasks/").data["results"][0]
+        self.assertEqual(len(listed["photos"]), 1)
+
+        self.client.logout()
+        img = self.client.get(f"/api/photos/{r.data['id']}.jpg")  # картинку видит любой
+        self.assertEqual(img.status_code, 200)
+        self.assertEqual(img["Content-Type"], "image/jpeg")
+        self.assertTrue(img.content.startswith(b"\xff\xd8"))  # это JPEG
+
+    def test_only_owner_can_upload(self):
+        self.as_user(self.other_ngo)
+        self.assertEqual(self.upload().status_code, 403)
+        self.as_user(self.vol)
+        self.assertEqual(self.upload().status_code, 403)
+        self.client.logout()
+        self.assertEqual(self.upload().status_code, 401)
+        self.assertFalse(TaskPhoto.objects.exists())
+
+    def test_not_an_image_is_rejected(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        self.as_user(self.ngo)
+        r = self.upload(file=SimpleUploadedFile("x.png", b"not an image", content_type="image/png"))
+        self.assertEqual(r.status_code, 400)
+
+    def test_photo_limit(self):
+        self.as_user(self.ngo)
+        for _ in range(6):
+            self.assertEqual(self.upload(file=self.image(size=(50, 50))).status_code, 201)
+        r = self.upload(file=self.image(size=(50, 50)))
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("6 фото", r.data["detail"])
+
+    def test_delete_only_by_owner(self):
+        self.as_user(self.ngo)
+        photo_id = self.upload().data["id"]
+        self.as_user(self.other_ngo)
+        self.assertEqual(self.client.delete(f"/api/photos/{photo_id}/").status_code, 404)
+        self.as_user(self.ngo)
+        self.assertEqual(self.client.delete(f"/api/photos/{photo_id}/").status_code, 204)
+        self.assertEqual(self.client.get(f"/api/photos/{photo_id}.jpg").status_code, 404)
 
 
 class DocsTests(APITestCase):
