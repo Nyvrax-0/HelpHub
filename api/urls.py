@@ -14,6 +14,10 @@ urlpatterns = [
     path("auth/login/", views.LoginView.as_view(), name="api-login"),
     path("auth/refresh/", views.RefreshView.as_view(), name="api-refresh"),
     path("auth/me/", views.MeView.as_view(), name="api-me"),
+    path("auth/me/avatar/", views.AvatarView.as_view(), name="api-me-avatar"),
+    # публичные профили
+    path("users/<int:pk>/", views.PublicProfileView.as_view(), name="api-profile"),
+    path("users/<int:pk>/avatar.jpg", views.avatar_file, name="api-avatar"),
     # часы волонтёра
     path("hours/", views.MyHoursView.as_view(), name="api-my-hours"),
     # фото объекта: сама картинка и удаление

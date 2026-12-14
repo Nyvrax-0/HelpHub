@@ -21,6 +21,9 @@ class Task(models.Model):
     description = models.TextField("Описание")
     city = models.CharField("Город", max_length=100)
     address = models.CharField("Адрес", max_length=255, blank=True)
+    # точка на карте (НКО ставит при создании задачи); пусто — задачи нет на общей карте
+    latitude = models.DecimalField("Широта", max_digits=9, decimal_places=6, null=True, blank=True)
+    longitude = models.DecimalField("Долгота", max_digits=9, decimal_places=6, null=True, blank=True)
     starts_at = models.DateTimeField("Когда начинается")
     volunteers_needed = models.PositiveIntegerField("Сколько нужно волонтёров", default=1)
     status = models.CharField("Статус", max_length=20, choices=Status.choices, default=Status.OPEN)
@@ -126,3 +129,31 @@ class TaskPhoto(models.Model):
 
     def __str__(self):
         return f"Фото #{self.pk} — {self.task}"
+
+
+class Review(models.Model):
+    """Отзыв после задачи: НКО оценивает волонтёра, волонтёр — НКО. Один отзыв от каждой стороны на отклик."""
+
+    response = models.ForeignKey(TaskResponse, on_delete=models.CASCADE, related_name="reviews", verbose_name="Отклик")
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="reviews_written", verbose_name="Автор"
+    )
+    target = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="reviews_received", verbose_name="О ком"
+    )
+    rating = models.PositiveSmallIntegerField("Оценка (1–5)")
+    text = models.TextField("Текст", blank=True, max_length=1000)
+    created_at = models.DateTimeField("Создан", auto_now_add=True)
+    updated_at = models.DateTimeField("Изменён", auto_now=True)
+
+    class Meta:
+        verbose_name = "Отзыв"
+        verbose_name_plural = "Отзывы"
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["response", "author"], name="unique_review_per_side"),
+            models.CheckConstraint(condition=models.Q(rating__gte=1, rating__lte=5), name="review_rating_1_5"),
+        ]
+
+    def __str__(self):
+        return f"{self.author} → {self.target}: {self.rating}★"

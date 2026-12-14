@@ -2,6 +2,7 @@ from django.db.models import Count, Prefetch, Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.cache import cache_control
+from django.utils import timezone
 from django.utils.dateparse import parse_date
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -11,7 +12,8 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.response import Response
 
-from tasks import photos as photo_service, services
+from accounts.models import User
+from tasks import badges as badge_service, photos as photo_service, services
 from tasks.models import Task, TaskPhoto, TaskResponse
 from tasks.services import ServiceError
 
@@ -21,6 +23,9 @@ from .serializers import (
     MyHoursSerializer,
     MyTaskSerializer,
     PhotoUploadSerializer,
+    PublicProfileSerializer,
+    ReviewInputSerializer,
+    ReviewShortSerializer,
     RegisterSerializer,
     TaskPhotoSerializer,
     TaskResponseSerializer,
@@ -65,7 +70,7 @@ class RegisterView(generics.CreateAPIView):
 
 @extend_schema(tags=["Аккаунт"])
 class MeView(generics.RetrieveUpdateAPIView):
-    """Профиль текущего пользователя. Можно поменять email, город и телефон."""
+    """Профиль текущего пользователя. Можно поменять email, город, телефон, «о себе» и сайт."""
 
     serializer_class = UserSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -73,6 +78,43 @@ class MeView(generics.RetrieveUpdateAPIView):
 
     def get_object(self):
         return self.request.user
+
+
+@extend_schema(tags=["Аккаунт"])
+class AvatarView(generics.GenericAPIView):
+    """Аватар (у НКО — логотип): загрузить или удалить."""
+
+    permission_classes = [permissions.IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+    serializer_class = PhotoUploadSerializer
+
+    @extend_schema(summary="Загрузить аватар/логотип", request={"multipart/form-data": PhotoUploadSerializer},
+                   responses=UserSerializer)
+    def post(self, request):
+        upload = PhotoUploadSerializer(data=request.data)
+        upload.is_valid(raise_exception=True)
+        user = run(photo_service.set_avatar, request.user, upload.validated_data["image"])
+        return Response(UserSerializer(user, context={"request": request}).data)
+
+    @extend_schema(summary="Удалить аватар/логотип", responses=UserSerializer)
+    def delete(self, request):
+        user = photo_service.remove_avatar(request.user)
+        return Response(UserSerializer(user, context={"request": request}).data)
+
+
+@cache_control(public=True, max_age=60 * 60 * 24 * 30, immutable=True)
+def avatar_file(request, pk):
+    user = get_object_or_404(User.objects.only("id", "avatar"), pk=pk)
+    if not user.avatar:
+        return HttpResponse(status=404)
+    return HttpResponse(bytes(user.avatar), content_type="image/jpeg")
+
+
+@extend_schema(tags=["Профили"], summary="Публичный профиль НКО или волонтёра (без email и телефона)")
+class PublicProfileView(generics.RetrieveAPIView):
+    permission_classes = [permissions.AllowAny]
+    serializer_class = PublicProfileSerializer
+    queryset = User.objects.filter(is_active=True)
 
 
 # ---------- Задачи ----------
@@ -89,6 +131,9 @@ class TaskViewSet(viewsets.ModelViewSet):
         if self.action == "list":
             # в общем списке только открытые задачи + фильтры
             qs = qs.filter(status=Task.Status.OPEN)
+            ngo = self.request.query_params.get("ngo", "")
+            if ngo.isdigit():
+                qs = qs.filter(ngo_id=ngo)  # задачи одной НКО (для её профиля)
             city = self.request.query_params.get("city", "").strip()
             if city:
                 qs = qs.filter(city__icontains=city)
@@ -121,10 +166,22 @@ class TaskViewSet(viewsets.ModelViewSet):
         parameters=[
             OpenApiParameter("city", OpenApiTypes.STR, description="Город (часть названия), например Бишкек"),
             OpenApiParameter("date", OpenApiTypes.DATE, description="Дата начала, ГГГГ-ММ-ДД"),
+            OpenApiParameter("ngo", OpenApiTypes.INT, description="Только задачи этой НКО"),
         ],
     )
     def list(self, request, *args, **kwargs):
         return super().list(request, *args, **kwargs)
+
+    @extend_schema(summary="Задачи на карте: открытые будущие задачи с координатами (без пагинации)",
+                   responses=TaskSerializer(many=True))
+    @action(detail=False, methods=["get"], url_path="map", pagination_class=None)
+    def map(self, request):
+        qs = (
+            with_counts(Task.objects.select_related("ngo"))
+            .filter(status=Task.Status.OPEN, starts_at__gt=timezone.now(), latitude__isnull=False)
+            .order_by("starts_at")[:500]
+        )
+        return Response(TaskSerializer(qs, many=True, context={"request": request}).data)
 
     @extend_schema(summary="Мои задачи (для НКО)", responses=MyTaskSerializer(many=True))
     @action(detail=False, methods=["get"], permission_classes=[IsNGO])
@@ -138,7 +195,7 @@ class TaskViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["post"], permission_classes=[IsVolunteer])
     def respond(self, request, pk=None):
         response = run(services.respond, self.get_object(), request.user)
-        return Response(TaskResponseSerializer(response).data, status=status.HTTP_201_CREATED)
+        return Response(TaskResponseSerializer(response, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
     @extend_schema(summary="Отклики на мою задачу (для НКО-автора)", responses=TaskResponseSerializer(many=True))
     @action(detail=True, methods=["get"], url_path="responses", permission_classes=[IsNGO])
@@ -149,9 +206,10 @@ class TaskViewSet(viewsets.ModelViewSet):
         qs = (
             task.responses.exclude(status=TaskResponse.Status.CANCELLED)
             .select_related("task__ngo", "volunteer", "hours")
+            .prefetch_related("reviews")
             .order_by("created_at")
         )
-        return Response(TaskResponseSerializer(qs, many=True).data)
+        return Response(TaskResponseSerializer(qs, many=True, context={"request": request}).data)
 
     @extend_schema(summary="Загрузить фото объекта (для НКО-автора)", request={"multipart/form-data": PhotoUploadSerializer},
                    responses={201: TaskPhotoSerializer})
@@ -197,7 +255,11 @@ class ResponseViewSet(viewsets.ReadOnlyModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        qs = TaskResponse.objects.select_related("task__ngo", "volunteer", "hours").order_by("-created_at")
+        qs = (
+            TaskResponse.objects.select_related("task__ngo", "volunteer", "hours")
+            .prefetch_related("reviews")
+            .order_by("-created_at")
+        )
         if getattr(self, "swagger_fake_view", False):  # Swagger строит схему без пользователя
             return qs.none()
         qs = qs.filter(task__ngo=user) if user.is_ngo else qs.filter(volunteer=user)
@@ -249,6 +311,17 @@ class ResponseViewSet(viewsets.ReadOnlyModelViewSet):
         record = run(services.set_hours, response, data.validated_data["attended"], data.validated_data.get("hours"))
         return Response(VolunteerHoursSerializer(record).data)
 
+    @extend_schema(summary="Оставить или изменить отзыв (после начала задачи): НКО о волонтёре, волонтёр об НКО",
+                   request=ReviewInputSerializer, responses=ReviewShortSerializer)
+    @action(detail=True, methods=["post"])
+    def review(self, request, pk=None):
+        response = self.get_object()
+        data = ReviewInputSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        review = run(services.leave_review, response, request.user, data.validated_data["rating"],
+                     data.validated_data.get("text", ""))
+        return Response(ReviewShortSerializer(review).data)
+
 
 # ---------- Часы ----------
 
@@ -260,7 +333,11 @@ class MyHoursView(generics.GenericAPIView):
 
     def get(self, request):
         records = services.hours_of(request.user)
-        return Response(MyHoursSerializer({"total": services.total_hours(records), "results": records}).data)
+        return Response(MyHoursSerializer({
+            "total": services.total_hours(records),
+            "results": records,
+            "badges": badge_service.badges_for(request.user),
+        }).data)
 
 
 # ---------- JWT (вход) ----------

@@ -13,11 +13,11 @@ from decimal import Decimal
 from django.conf import settings
 from django.core.mail import send_mail
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Avg, Count, Sum
 from django.template.loader import render_to_string
 from django.utils import timezone
 
-from .models import Task, TaskResponse, VolunteerHours
+from .models import Review, Task, TaskResponse, VolunteerHours
 
 MAX_HOURS = Decimal("24")
 REMIND_BEFORE = timedelta(hours=24)  # за сколько до начала задачи шлём напоминание
@@ -176,3 +176,55 @@ def send_due_reminders(now=None):
 def reset_reminders(task):
     """НКО перенесла задачу — напоминание нужно прислать заново."""
     task.responses.update(reminder_sent_at=None)
+
+
+# ---------- Отзывы ----------
+
+
+def leave_review(response, author, rating, text=""):
+    """Отзыв после задачи. НКО пишет о волонтёре, волонтёр — об НКО. Повторный вызов меняет отзыв."""
+    task = response.task
+    if author.id == response.volunteer_id:
+        target = task.ngo
+    elif author.id == task.ngo_id:
+        target = response.volunteer
+    else:
+        raise ServiceError("Оставить отзыв может только НКО-автор задачи или сам волонтёр.")
+    if response.status != TaskResponse.Status.CONFIRMED:
+        raise ServiceError("Отзыв можно оставить только по подтверждённому отклику.")
+    if task.starts_at > timezone.now():
+        raise ServiceError("Отзыв можно оставить после начала задачи.")
+    if not 1 <= int(rating) <= 5:
+        raise ServiceError("Оценка — от 1 до 5.")
+    review, _ = Review.objects.update_or_create(
+        response=response, author=author,
+        defaults={"target": target, "rating": int(rating), "text": (text or "").strip()},
+    )
+    return review
+
+
+def rating_of(user):
+    data = Review.objects.filter(target=user).aggregate(avg=Avg("rating"), count=Count("id"))
+    return {"avg": round(float(data["avg"]), 1) if data["avg"] else None, "count": data["count"]}
+
+
+# ---------- Публичный профиль ----------
+
+
+def ngo_stats(ngo):
+    confirmed = TaskResponse.objects.filter(task__ngo=ngo, status=TaskResponse.Status.CONFIRMED)
+    hours = VolunteerHours.objects.filter(response__in=confirmed, attended=True).aggregate(total=Sum("hours"))["total"]
+    return {
+        "tasks_total": ngo.tasks.count(),
+        "tasks_open": ngo.tasks.filter(status=Task.Status.OPEN, starts_at__gt=timezone.now()).count(),
+        "volunteers": confirmed.values("volunteer").distinct().count(),
+        "hours": hours or Decimal("0"),
+    }
+
+
+def volunteer_stats(volunteer):
+    records = hours_of(volunteer)
+    return {
+        "hours": total_hours(records),
+        "tasks_done": records.filter(attended=True).count(),
+    }
