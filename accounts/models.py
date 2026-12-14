@@ -13,6 +13,12 @@ class User(AbstractUser):
     role = models.CharField("Роль", max_length=20, choices=Role.choices, default=Role.VOLUNTEER)
     city = models.CharField("Город", max_length=100, blank=True)
     phone = models.CharField("Телефон", max_length=30, blank=True)
+    # публичный профиль (в первую очередь для НКО)
+    about = models.TextField("О себе / об организации", blank=True, max_length=2000)
+    website = models.URLField("Сайт или соцсеть", blank=True)
+    # аватар/логотип храним в базе (сжатый JPEG), как и фото задач
+    avatar = models.BinaryField("Аватар (JPEG)", null=True, blank=True, editable=False)
+    avatar_version = models.PositiveIntegerField(default=0, editable=False)  # меняется при загрузке, чтобы браузер не брал старую картинку из кеша
 
     @property
     def is_volunteer(self):

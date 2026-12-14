@@ -3,7 +3,7 @@ from django.contrib import admin
 from django.urls import reverse
 from django.utils.html import format_html
 
-from .models import Task, TaskPhoto, TaskResponse, VolunteerHours
+from .models import Review, Task, TaskPhoto, TaskResponse, VolunteerHours
 
 
 class TaskPhotoInline(admin.TabularInline):
@@ -40,3 +40,10 @@ class TaskResponseAdmin(admin.ModelAdmin):
 class VolunteerHoursAdmin(admin.ModelAdmin):
     list_display = ("response", "attended", "hours", "updated_at")
     list_filter = ("attended",)
+
+
+@admin.register(Review)
+class ReviewAdmin(admin.ModelAdmin):
+    list_display = ("author", "target", "rating", "response", "created_at")
+    list_filter = ("rating",)
+    search_fields = ("author__username", "target__username", "text")

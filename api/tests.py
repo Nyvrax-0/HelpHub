@@ -299,6 +299,91 @@ class PhotoAPITests(BaseAPITest):
         self.assertEqual(self.client.get(f"/api/photos/{photo_id}.jpg").status_code, 404)
 
 
+class CommunityAPITests(BaseAPITest):
+    """Профиль, аватар, карта, отзывы и бейджи."""
+
+    def started_with_hours(self, hours=4):
+        task = self.make_task(starts_at=timezone.now() - timedelta(hours=5))
+        resp = TaskResponse.objects.create(task=task, volunteer=self.vol, status=TaskResponse.Status.CONFIRMED)
+        VolunteerHours.objects.create(response=resp, attended=True, hours=hours)
+        return task, resp
+
+    def test_profile_update_and_public_profile_hides_contacts(self):
+        self.as_user(self.ngo)
+        r = self.client.patch("/api/auth/me/", {"about": "Кормим людей", "website": "https://fond.kg"})
+        self.assertEqual(r.status_code, 200, r.data)
+        self.client.logout()
+        p = self.client.get(f"/api/users/{self.ngo.id}/").data
+        self.assertEqual(p["about"], "Кормим людей")
+        self.assertEqual(p["stats"]["tasks_total"], 1)
+        self.assertNotIn("email", p)
+        self.assertNotIn("phone", p)
+        self.assertEqual(p["badges"], [])
+
+    def test_avatar_upload_and_delete(self):
+        self.as_user(self.ngo)
+        r = self.client.post("/api/auth/me/avatar/", {"image": PhotoAPITests.image(size=(900, 500))}, format="multipart")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertIn(f"/api/users/{self.ngo.id}/avatar.jpg?v=1", r.data["avatar_url"])
+        img = self.client.get(f"/api/users/{self.ngo.id}/avatar.jpg")
+        self.assertEqual(img.status_code, 200)
+        from io import BytesIO
+
+        from PIL import Image
+        self.assertEqual(Image.open(BytesIO(img.content)).size, (400, 400))  # квадрат
+        self.assertIsNone(self.client.delete("/api/auth/me/avatar/").data["avatar_url"])
+        self.assertEqual(self.client.get(f"/api/users/{self.ngo.id}/avatar.jpg").status_code, 404)
+
+    def test_task_coordinates_and_map(self):
+        self.as_user(self.ngo)
+        base = {"title": "T", "description": "D", "city": "Бишкек",
+                "starts_at": (timezone.now() + timedelta(days=1)).isoformat(), "volunteers_needed": 2}
+        r = self.client.post("/api/tasks/", {**base, "latitude": "42.874600", "longitude": "74.569800"}, format="json")
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(self.client.post("/api/tasks/", {**base, "latitude": "42.87"}, format="json").status_code, 400)
+        self.assertEqual(self.client.post("/api/tasks/", {**base, "latitude": "95", "longitude": "10"}, format="json").status_code, 400)
+        on_map = self.client.get("/api/tasks/map/").data
+        self.assertEqual([t["id"] for t in on_map], [r.data["id"]])  # self.task без координат на карту не попал
+        self.assertEqual(len(self.client.get(f"/api/tasks/?ngo={self.ngo.id}").data["results"]), 2)
+        self.assertEqual(len(self.client.get(f"/api/tasks/?ngo={self.other_ngo.id}").data["results"]), 0)
+
+    def test_reviews_both_sides_and_rules(self):
+        task, resp = self.started_with_hours()
+        self.as_user(self.ngo)
+        r = self.client.post(f"/api/responses/{resp.id}/review/", {"rating": 5, "text": "Молодец"})
+        self.assertEqual(r.status_code, 200, r.data)
+        r = self.client.post(f"/api/responses/{resp.id}/review/", {"rating": 4})  # повторно — меняет
+        self.assertEqual(r.data["rating"], 4)
+        self.as_user(self.vol)
+        self.assertEqual(self.client.post(f"/api/responses/{resp.id}/review/", {"rating": 5}).status_code, 200)
+        data = self.client.get(f"/api/responses/{resp.id}/").data
+        self.assertEqual(data["reviews"]["by_ngo"]["rating"], 4)
+        self.assertEqual(data["reviews"]["by_volunteer"]["rating"], 5)
+        self.assertEqual(self.client.get(f"/api/users/{self.vol.id}/").data["rating"], {"avg": 4.0, "count": 1})
+        self.assertEqual(self.client.get(f"/api/users/{self.ngo.id}/").data["reviews"][0]["task"]["id"], task.id)
+        # нельзя: оценка вне 1–5, до начала задачи, чужой отклик
+        self.assertEqual(self.client.post(f"/api/responses/{resp.id}/review/", {"rating": 6}).status_code, 400)
+        future = TaskResponse.objects.create(task=self.task, volunteer=self.vol, status=TaskResponse.Status.CONFIRMED)
+        r = self.client.post(f"/api/responses/{future.id}/review/", {"rating": 5})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("после начала", r.data["detail"])
+        self.as_user(self.other_ngo)
+        self.assertEqual(self.client.post(f"/api/responses/{resp.id}/review/", {"rating": 1}).status_code, 404)
+
+    def test_badges_in_hours(self):
+        self.started_with_hours(hours=12)
+        self.as_user(self.vol)
+        badges = {b["code"]: b for b in self.client.get("/api/hours/").data["badges"]}
+        self.assertTrue(badges["first_task"]["earned"])
+        self.assertTrue(badges["hours_10"]["earned"])
+        self.assertFalse(badges["hours_25"]["earned"])
+        self.assertEqual(badges["hours_25"]["progress"], 12.0)
+        self.assertFalse(badges["top_rated"]["earned"])
+        profile = self.client.get(f"/api/users/{self.vol.id}/").data
+        self.assertEqual(profile["stats"]["tasks_done"], 1)
+        self.assertEqual(len(profile["badges"]), 8)
+
+
 class DocsTests(APITestCase):
     def test_swagger_and_schema_open(self):
         self.assertEqual(self.client.get("/api/docs/").status_code, 200)
