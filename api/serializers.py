@@ -109,7 +109,7 @@ class TaskSerializer(serializers.ModelSerializer):
     class Meta:
         model = Task
         fields = (
-            "id", "ngo", "title", "description", "title_ky", "description_ky", "city", "address", "starts_at",
+            "id", "ngo", "title", "description", "title_ky", "description_ky", "title_en", "description_en", "city", "address", "starts_at",
             "volunteers_needed", "confirmed_count", "status", "created_at", "photos", "latitude", "longitude",
         )
         read_only_fields = ("id", "ngo", "created_at")
@@ -141,7 +141,7 @@ class TaskShortSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Task
-        fields = ("id", "title", "title_ky", "city", "starts_at", "status", "ngo")
+        fields = ("id", "title", "title_ky", "title_en", "city", "starts_at", "status", "ngo")
 
 
 class MyTaskSerializer(TaskSerializer):
@@ -248,10 +248,11 @@ class ReviewSerializer(serializers.ModelSerializer):
         fields = ("id", "rating", "text", "author", "author_role", "task", "created_at")
 
     @extend_schema_field({"type": "object", "properties": {
-        "id": {"type": "integer"}, "title": {"type": "string"}, "title_ky": {"type": "string"}}})
+        "id": {"type": "integer"}, "title": {"type": "string"}, "title_ky": {"type": "string"},
+        "title_en": {"type": "string"}}})
     def get_task(self, obj):
         task = obj.response.task
-        return {"id": task.id, "title": task.title, "title_ky": task.title_ky}
+        return {"id": task.id, "title": task.title, "title_ky": task.title_ky, "title_en": task.title_en}
 
 
 class ProfileStatsSerializer(serializers.Serializer):

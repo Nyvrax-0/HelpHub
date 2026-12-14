@@ -342,8 +342,9 @@ class CommunityAPITests(BaseAPITest):
         self.assertEqual(r.status_code, 201, r.data)
         self.assertEqual(self.client.post("/api/tasks/", {**base, "latitude": "42.87"}, format="json").status_code, 400)
         self.assertEqual(self.client.post("/api/tasks/", {**base, "latitude": "95", "longitude": "10"}, format="json").status_code, 400)
-        r2 = self.client.patch(f"/api/tasks/{r.data['id']}/", {"title_ky": "Тамак таратуу", "description_ky": "Сүрөттөмө"}, format="json")
+        r2 = self.client.patch(f"/api/tasks/{r.data['id']}/", {"title_ky": "Тамак таратуу", "description_ky": "Сүрөттөмө", "title_en": "Food"}, format="json")
         self.assertEqual(r2.data["title_ky"], "Тамак таратуу")
+        self.assertEqual(r2.data["title_en"], "Food")
         self.assertEqual(r2.data["title"], "T")  # русский остаётся
         on_map = self.client.get("/api/tasks/map/").data
         self.assertEqual([t["id"] for t in on_map], [r.data["id"]])  # self.task без координат на карту не попал
