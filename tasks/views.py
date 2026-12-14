@@ -11,6 +11,7 @@ from . import services
 from .forms import HoursForm, TaskForm
 from .models import Task, TaskResponse
 from .services import ServiceError
+from .translate import fill_translations
 
 
 def task_list(request):
@@ -66,6 +67,7 @@ def task_create(request):
             task = form.save(commit=False)
             task.ngo = request.user  # автор задачи: текущий пользователь
             task.save()
+            fill_translations(task)  # кыргызский и английский — автопереводом
             messages.success(request, "Задача опубликована!")
             return redirect(task)
     else:

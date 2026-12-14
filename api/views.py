@@ -14,6 +14,7 @@ from rest_framework.response import Response
 
 from accounts.models import User
 from tasks import badges as badge_service, photos as photo_service, services
+from tasks.translate import fill_translations
 from tasks.models import Task, TaskPhoto, TaskResponse
 from tasks.services import ServiceError
 
@@ -153,13 +154,17 @@ class TaskViewSet(viewsets.ModelViewSet):
         return super().get_permissions()
 
     def perform_create(self, serializer):
-        serializer.save(ngo=self.request.user)  # автор — текущая НКО
+        task = serializer.save(ngo=self.request.user)  # автор — текущая НКО
+        fill_translations(task)  # пустые кыргызский и английский тексты — автопереводом
 
     def perform_update(self, serializer):
-        old_starts_at = serializer.instance.starts_at
+        old = {f: getattr(serializer.instance, f) for f in ("starts_at", "title", "description")}
         task = serializer.save()
-        if task.starts_at != old_starts_at:
+        if task.starts_at != old["starts_at"]:
             services.reset_reminders(task)  # задачу перенесли — напомним заново
+        # поменяли русский текст — переводы обновим (кроме тех, что прислали в этом же запросе)
+        changed = [f for f in ("title", "description") if getattr(task, f) != old[f]]
+        fill_translations(task, retranslate=changed, keep=set(self.request.data))
 
     @extend_schema(
         summary="Список открытых задач",
