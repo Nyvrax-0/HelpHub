@@ -182,3 +182,6 @@ if not DEBUG:
     SECURE_SSL_REDIRECT = True
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
+
+# автоперевод новых задач на кыргызский и английский (tasks/translate.py)
+AUTO_TRANSLATE = os.getenv("AUTO_TRANSLATE", "True") == "True"

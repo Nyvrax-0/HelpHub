@@ -1,4 +1,5 @@
 from datetime import timedelta
+from unittest import mock
 
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -386,6 +387,43 @@ class CommunityAPITests(BaseAPITest):
         profile = self.client.get(f"/api/users/{self.vol.id}/").data
         self.assertEqual(profile["stats"]["tasks_done"], 1)
         self.assertEqual(len(profile["badges"]), 8)
+
+
+class AutoTranslateTests(BaseAPITest):
+    """Новая задача сама получает кыргызский и английский текст (переводчик подменён)."""
+
+    def setUp(self):
+        super().setUp()
+        fake = lambda text, lang: f"[{lang}] {text}"  # noqa: E731
+        for target, value in (("tasks.translate.enabled", lambda: True), ("tasks.translate._call", fake)):
+            patcher = mock.patch(target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.as_user(self.ngo)
+        self.base = {"title": "Уборка", "description": "Собираем мусор.", "city": "Бишкек",
+                     "starts_at": (timezone.now() + timedelta(days=1)).isoformat()}
+
+    def test_create_fills_translations_but_keeps_manual(self):
+        r = self.client.post("/api/tasks/", {**self.base, "title_en": "My title"}, format="json")
+        self.assertEqual(r.status_code, 201, r.data)
+        task = Task.objects.get(pk=r.data["id"])
+        self.assertEqual(task.title_ky, "[ky] Уборка")
+        self.assertEqual(task.description_en, "[en] Собираем мусор.")
+        self.assertEqual(task.title_en, "My title")  # свой перевод не трогаем
+        self.assertEqual(self.client.get(f"/api/tasks/{task.id}/").data["title_ky"], "[ky] Уборка")
+
+    def test_changed_russian_text_is_retranslated(self):
+        task_id = self.client.post("/api/tasks/", self.base, format="json").data["id"]
+        self.client.patch(f"/api/tasks/{task_id}/", {"title": "Посадка деревьев"}, format="json")
+        task = Task.objects.get(pk=task_id)
+        self.assertEqual(task.title_en, "[en] Посадка деревьев")
+        self.assertEqual(task.description_en, "[en] Собираем мусор.")  # описание не меняли
+
+    def test_translator_failure_keeps_task(self):
+        with mock.patch("tasks.translate._call", side_effect=OSError("offline")):
+            r = self.client.post("/api/tasks/", self.base, format="json")
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(Task.objects.get(pk=r.data["id"]).title_ky, "")
 
 
 class DocsTests(APITestCase):
