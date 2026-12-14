@@ -19,9 +19,11 @@ class Task(models.Model):
     )
     title = models.CharField("Название", max_length=200)
     description = models.TextField("Описание")
-    # перевод на кыргызский (необязательно): фронтенд показывает его, когда выбран язык «Кыр»
+    # переводы (необязательно): фронтенд показывает их, когда выбран язык «Кыр» или «Eng»
     title_ky = models.CharField("Название (кыргызча)", max_length=200, blank=True)
     description_ky = models.TextField("Описание (кыргызча)", blank=True)
+    title_en = models.CharField("Название (English)", max_length=200, blank=True)
+    description_en = models.TextField("Описание (English)", blank=True)
     city = models.CharField("Город", max_length=100)
     address = models.CharField("Адрес", max_length=255, blank=True)
     # точка на карте (НКО ставит при создании задачи); пусто — задачи нет на общей карте
