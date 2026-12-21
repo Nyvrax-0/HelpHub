@@ -14,6 +14,7 @@ from rest_framework.response import Response
 
 from accounts.models import User
 from tasks import badges as badge_service, photos as photo_service, services
+from tasks.leaderboard import PERIODS, leaderboard
 from tasks.translate import fill_translations
 from tasks.models import Task, TaskPhoto, TaskResponse
 from tasks.services import ServiceError
@@ -21,6 +22,7 @@ from tasks.services import ServiceError
 from .permissions import IsNGO, IsTaskOwner, IsVolunteer
 from .serializers import (
     HoursInputSerializer,
+    LeaderboardSerializer,
     MyHoursSerializer,
     MyTaskSerializer,
     PhotoUploadSerializer,
@@ -343,6 +345,23 @@ class MyHoursView(generics.GenericAPIView):
             "results": records,
             "badges": badge_service.badges_for(request.user),
         }).data)
+
+
+@extend_schema(
+    tags=["Часы"],
+    summary="Рейтинг волонтёров по часам (топ-50) и моё место",
+    parameters=[OpenApiParameter("period", enum=["month", "all"], description="month — текущий месяц, all — всё время (по умолчанию)")],
+)
+class LeaderboardView(generics.GenericAPIView):
+    permission_classes = [permissions.AllowAny]
+    serializer_class = LeaderboardSerializer
+
+    def get(self, request):
+        period = request.query_params.get("period", "all")
+        if period not in PERIODS:
+            period = "all"
+        data = leaderboard(period, me=request.user if request.user.is_authenticated else None)
+        return Response(LeaderboardSerializer(data, context={"request": request}).data)
 
 
 # ---------- JWT (вход) ----------

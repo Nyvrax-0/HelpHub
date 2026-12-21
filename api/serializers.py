@@ -224,6 +224,29 @@ class BadgeSerializer(serializers.Serializer):
     earned = serializers.BooleanField()
 
 
+class LeaderSerializer(AvatarMixin, serializers.ModelSerializer):
+    """Волонтёр в рейтинге: только публичное, без email и телефона."""
+
+    class Meta:
+        model = User
+        fields = ("id", "username", "role", "city", "avatar_url")
+
+
+class LeaderboardRowSerializer(serializers.Serializer):
+    place = serializers.IntegerField(help_text="Место; при равенстве часов и задач — одинаковое")
+    volunteer = LeaderSerializer()
+    hours = serializers.DecimalField(max_digits=8, decimal_places=1)
+    tasks_done = serializers.IntegerField()
+    rating = RatingSerializer()
+
+
+class LeaderboardSerializer(serializers.Serializer):
+    period = serializers.CharField(help_text="month / all")
+    total = serializers.IntegerField(help_text="Сколько всего волонтёров в рейтинге")
+    results = LeaderboardRowSerializer(many=True)
+    me = LeaderboardRowSerializer(allow_null=True, help_text="Моё место (для вошедшего волонтёра с часами)")
+
+
 class MyHoursSerializer(serializers.Serializer):
     total = serializers.DecimalField(max_digits=8, decimal_places=1, help_text="Всего часов")
     results = VolunteerHoursSerializer(many=True)

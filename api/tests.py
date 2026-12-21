@@ -389,6 +389,52 @@ class CommunityAPITests(BaseAPITest):
         self.assertEqual(len(profile["badges"]), 8)
 
 
+class LeaderboardTests(BaseAPITest):
+    """Рейтинг волонтёров по часам."""
+
+    def add(self, volunteer, hours, starts_at=None, attended=True):
+        task = self.make_task(starts_at=starts_at or timezone.now() - timedelta(minutes=1))
+        resp = TaskResponse.objects.create(task=task, volunteer=volunteer, status=TaskResponse.Status.CONFIRMED)
+        VolunteerHours.objects.create(response=resp, attended=attended, hours=hours)
+        return resp
+
+    def person(self, name):
+        return User.objects.create_user(name, f"{name}@test.kg", "x", role="volunteer")
+
+    def test_order_ties_and_my_place(self):
+        a, b, c = self.person("a1"), self.person("b1"), self.person("c1")
+        self.add(a, 5)
+        self.add(a, 4)
+        self.add(b, 3)
+        self.add(c, 3)
+        self.add(self.vol, 1)
+        self.add(self.person("absent"), 0, attended=False)  # не пришёл — в рейтинге его нет
+        data = self.client.get("/api/leaderboard/").data
+        rows = [(r["place"], r["volunteer"]["username"], float(r["hours"]), r["tasks_done"]) for r in data["results"]]
+        self.assertEqual(rows, [(1, "a1", 9.0, 2), (2, "b1", 3.0, 1), (2, "c1", 3.0, 1), (4, self.vol.username, 1.0, 1)])
+        self.assertIsNone(data["me"])  # гость
+        self.assertNotIn("email", data["results"][0]["volunteer"])
+        self.as_user(self.vol)
+        self.assertEqual(self.client.get("/api/leaderboard/").data["me"]["place"], 4)
+
+    def test_month_uses_task_date(self):
+        old = self.person("old1")
+        self.add(old, 20, starts_at=timezone.now() - timedelta(days=40))
+        self.add(self.vol, 2)
+        month = self.client.get("/api/leaderboard/?period=month").data
+        self.assertEqual([r["volunteer"]["username"] for r in month["results"]], [self.vol.username])
+        self.assertEqual(self.client.get("/api/leaderboard/?period=oops").data["period"], "all")
+
+    def test_me_below_top(self):
+        self.add(self.person("a1"), 5)
+        self.add(self.vol, 1)
+        self.as_user(self.vol)
+        with mock.patch("tasks.leaderboard.TOP", 1):
+            data = self.client.get("/api/leaderboard/").data
+        self.assertEqual(len(data["results"]), 1)
+        self.assertEqual((data["total"], data["me"]["place"]), (2, 2))
+
+
 class AutoTranslateTests(BaseAPITest):
     """Новая задача сама получает кыргызский и английский текст (переводчик подменён)."""
 

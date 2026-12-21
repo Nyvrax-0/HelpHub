@@ -20,6 +20,8 @@ urlpatterns = [
     path("users/<int:pk>/avatar.jpg", views.avatar_file, name="api-avatar"),
     # часы волонтёра
     path("hours/", views.MyHoursView.as_view(), name="api-my-hours"),
+    # рейтинг волонтёров по часам
+    path("leaderboard/", views.LeaderboardView.as_view(), name="api-leaderboard"),
     # фото объекта: сама картинка и удаление
     path("photos/<int:pk>.jpg", views.photo_file, name="api-photo"),
     path("photos/<int:pk>/", views.PhotoDeleteView.as_view(), name="api-photo-delete"),
